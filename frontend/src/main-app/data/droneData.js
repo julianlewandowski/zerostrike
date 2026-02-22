@@ -1,5 +1,6 @@
 // Extended drone data with telemetry history for the Fleet screen.
 // History arrays: 13 points, t=0 (2h ago) → t=120 (now), 10-min intervals.
+// 5 drones matching engine depot locations (engine/app/engine/routing.py).
 
 function genBatterySeries(current, status) {
   const start = status === 'deployed'
@@ -35,7 +36,7 @@ function genSpeedSeries(base, active) {
 export const DRONES_DETAIL = [
   {
     id: 'ZS-01',
-    lat: 36.20, lng: -118.40,
+    lat: 38.67, lng: -121.40,            // McClellan Air Tanker Base
     status: 'deployed',
     battery: 78,
     mission: 'SEED-ZONE-A',
@@ -50,7 +51,7 @@ export const DRONES_DETAIL = [
   },
   {
     id: 'ZS-02',
-    lat: 35.80, lng: -119.10,
+    lat: 37.41, lng: -122.05,            // Moffett Federal Airfield
     status: 'deployed',
     battery: 65,
     mission: 'SEED-ZONE-B',
@@ -65,7 +66,7 @@ export const DRONES_DETAIL = [
   },
   {
     id: 'ZS-03',
-    lat: 36.80, lng: -118.80,
+    lat: 39.13, lng: -123.20,            // Ukiah Airport
     status: 'standby',
     battery: 100,
     mission: 'STANDBY',
@@ -80,7 +81,7 @@ export const DRONES_DETAIL = [
   },
   {
     id: 'ZS-04',
-    lat: 36.50, lng: -117.90,
+    lat: 36.77, lng: -119.72,            // Fresno Yosemite Intl
     status: 'warning',
     battery: 22,
     mission: 'RTB — LOW BATT',
@@ -95,7 +96,7 @@ export const DRONES_DETAIL = [
   },
   {
     id: 'ZS-05',
-    lat: 35.50, lng: -119.50,
+    lat: 35.43, lng: -119.05,            // Bakersfield Meadows
     status: 'standby',
     battery: 95,
     mission: 'STANDBY',
@@ -105,36 +106,6 @@ export const DRONES_DETAIL = [
     payloadPct: 100,
     flightTime: '00:00:00',
     batteryHistory: genBatterySeries(95, 'standby'),
-    altHistory:     genAltSeries(0, false),
-    speedHistory:   genSpeedSeries(0, false),
-  },
-  {
-    id: 'ZS-06',
-    lat: 37.10, lng: -119.20,
-    status: 'deployed',
-    battery: 84,
-    mission: 'PATROL-NORTH',
-    altitude: 240,
-    speed: 20,
-    heading: 'N',
-    payloadPct: 80,
-    flightTime: '03:05:49',
-    batteryHistory: genBatterySeries(84, 'deployed'),
-    altHistory:     genAltSeries(240, true),
-    speedHistory:   genSpeedSeries(20, true),
-  },
-  {
-    id: 'ZS-07',
-    lat: 35.20, lng: -118.00,
-    status: 'standby',
-    battery: 91,
-    mission: 'STANDBY',
-    altitude: 0,
-    speed: 0,
-    heading: '---',
-    payloadPct: 100,
-    flightTime: '00:00:00',
-    batteryHistory: genBatterySeries(91, 'standby'),
     altHistory:     genAltSeries(0, false),
     speedHistory:   genSpeedSeries(0, false),
   },

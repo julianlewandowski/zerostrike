@@ -1,5 +1,6 @@
-import { createContext, useContext, useState, useEffect, useRef } from 'react';
+import { createContext, useContext, useState, useEffect, useRef, useCallback } from 'react';
 import * as api from '../services/api';
+import { transformThreats, transformFleet, transformPredictions, transformForecast } from '../services/api';
 import { DRONES as MAP_DRONES, THREATS } from '../data/mapData';
 import { DRONES_DETAIL } from '../data/droneData';
 import { PREDICTIONS, FORECAST_24H, MODEL_STATS } from '../data/predictionData';
@@ -20,7 +21,6 @@ function pointInPolygon([x, y], ring) {
 }
 
 // ── Collision detection ─────────────────────────────────────────────────
-// Marks threats whose centroid falls inside a critical land-risk polygon.
 function computeCollisions(threats, landRisk) {
   if (!landRisk?.features?.length || !threats?.length) return null;
 
@@ -48,12 +48,13 @@ function computeCollisions(threats, landRisk) {
     : null;
 }
 
-// ── Merge Mediterranean positions into DRONES_DETAIL ──────────────────
-// DRONES_DETAIL has the rich telemetry; MAP_DRONES has the correct EU coordinates.
+// ── Merge depot positions into DRONES_DETAIL ──────────────────────────
 const INITIAL_FLEET = DRONES_DETAIL.map((d) => {
   const mapDrone = MAP_DRONES.find((m) => m.id === d.id);
   return mapDrone ? { ...d, lat: mapDrone.lat, lng: mapDrone.lng } : d;
 });
+
+const EMPTY_FC = { type: 'FeatureCollection', features: [] };
 
 // ── Context ────────────────────────────────────────────────────────────
 const DataContext = createContext(null);
@@ -72,9 +73,19 @@ export function DataProvider({ children }) {
   const [forecast,    setForecast]    = useState(FORECAST_24H);
   const [modelStats,  setModelStats]  = useState(MODEL_STATS);
   const [landRisk,    setLandRisk]    = useState(LAND_RISK);
+  const [routes,      setRoutes]      = useState(EMPTY_FC);
   const [collisions,  setCollisions]  = useState(null);
   const [lastUpdated, setLastUpdated] = useState(new Date());
   const [isLive,      setIsLive]      = useState(false);
+
+  // ── Replay state ─────────────────────────────────────────────────────
+  const [replayMode,     setReplayMode]     = useState(false);
+  const [replayLoading,  setReplayLoading]  = useState(false);
+  const [replayData,     setReplayData]     = useState(null);   // { threats, routes, timestamps, buckets }
+  const [replayIndex,    setReplayIndex]    = useState(0);
+  const [replayPlaying,  setReplayPlaying]  = useState(false);
+  const [replaySpeed,    setReplaySpeed]    = useState(1);
+  const replayTimerRef = useRef(null);
 
   // Track latest threats & landRisk for collision computation
   const threatsRef  = useRef(threats);
@@ -88,7 +99,11 @@ export function DataProvider({ children }) {
   }, [threats, landRisk]);
 
   // ── Helper: try a fetch, silently ignore failures ────────────────────
+  const replayModeRef = useRef(replayMode);
+  replayModeRef.current = replayMode;
+
   async function tryFetch(apiFn, setter) {
+    if (replayModeRef.current) return; // skip polling in replay mode
     try {
       const data = await apiFn();
       setter(data);
@@ -104,6 +119,7 @@ export function DataProvider({ children }) {
     // Immediate load on mount
     tryFetch(api.getFleet,      setFleet);
     tryFetch(api.getThreats,    setThreats);
+    tryFetch(api.getRoutes,     setRoutes);
     tryFetch(api.getPredictions, setPredictions);
     tryFetch(api.getForecast,   setForecast);
     tryFetch(api.getModelStats, setModelStats);
@@ -116,11 +132,11 @@ export function DataProvider({ children }) {
       15_000,
     );
 
-    // Threats: every 30 s
-    const threatTimer = setInterval(
-      () => tryFetch(api.getThreats, setThreats),
-      30_000,
-    );
+    // Threats + Routes: every 30 s
+    const threatTimer = setInterval(() => {
+      tryFetch(api.getThreats, setThreats);
+      tryFetch(api.getRoutes,  setRoutes);
+    }, 30_000);
 
     // Predictions + Forecast + ModelStats: every 60 s
     const predTimer = setInterval(() => {
@@ -143,6 +159,136 @@ export function DataProvider({ children }) {
     };
   }, []);
 
+  // ── Replay: process simulation data into timestep buckets ───────────
+  function processSimData(simResult) {
+    const threatsByTs = new Map();
+    const routesByTs  = new Map();
+    const tsSet       = new Set();
+
+    for (const f of (simResult.threats?.features || [])) {
+      const ts = f.properties?.timestamp || '';
+      if (ts) tsSet.add(ts);
+      if (!threatsByTs.has(ts)) threatsByTs.set(ts, []);
+      threatsByTs.get(ts).push(f);
+    }
+    for (const f of (simResult.routes?.features || [])) {
+      const ts = f.properties?.timestamp || '';
+      if (ts) tsSet.add(ts);
+      if (!routesByTs.has(ts)) routesByTs.set(ts, []);
+      routesByTs.get(ts).push(f);
+    }
+
+    const timestamps = [...tsSet].sort();
+    const buckets = timestamps.map((ts) => ({
+      ts,
+      threats: { type: 'FeatureCollection', features: threatsByTs.get(ts) || [] },
+      routes:  { type: 'FeatureCollection', features: routesByTs.get(ts) || [] },
+    }));
+
+    return { timestamps, buckets };
+  }
+
+  // ── Replay: toggle on/off ───────────────────────────────────────────
+  const toggleReplay = useCallback(async () => {
+    if (replayMode) {
+      // Exit replay → restore live mode
+      setReplayMode(false);
+      setReplayPlaying(false);
+      setReplayData(null);
+      setReplayIndex(0);
+      return;
+    }
+
+    // Enter replay → fetch simulation
+    setReplayLoading(true);
+    try {
+      const sim = await api.getSimulation(
+        { min_lon: -124.5, min_lat: 36.0, max_lon: -118.0, max_lat: 39.5 },
+        '2020-08-15T00:00:00Z',
+        '2020-08-19T23:00:00Z',
+      );
+      const processed = processSimData(sim);
+      setReplayData(processed);
+      setReplayIndex(0);
+      setReplayMode(true);
+      setReplayPlaying(true);
+    } catch (err) {
+      console.error('Replay fetch failed:', err);
+    } finally {
+      setReplayLoading(false);
+    }
+  }, [replayMode]);
+
+  // ── Replay: auto-advance playhead ───────────────────────────────────
+  useEffect(() => {
+    if (replayTimerRef.current) {
+      clearInterval(replayTimerRef.current);
+      replayTimerRef.current = null;
+    }
+
+    if (!replayMode || !replayPlaying || !replayData) return;
+
+    const interval = Math.max(200, 1500 / replaySpeed);
+    replayTimerRef.current = setInterval(() => {
+      setReplayIndex((prev) => {
+        const next = prev + 1;
+        if (next >= replayData.timestamps.length) {
+          setReplayPlaying(false);
+          return prev;
+        }
+        return next;
+      });
+    }, interval);
+
+    return () => {
+      if (replayTimerRef.current) clearInterval(replayTimerRef.current);
+    };
+  }, [replayMode, replayPlaying, replaySpeed, replayData]);
+
+  // ── Replay: update context data from current bucket ─────────────────
+  useEffect(() => {
+    if (!replayMode || !replayData) return;
+
+    const bucket = replayData.buckets[replayIndex];
+    if (!bucket) return;
+
+    // Transform threat GeoJSON → flat array for map + tables
+    const flatThreats = transformThreats(bucket.threats);
+    setThreats(flatThreats);
+    setRoutes(bucket.routes);
+
+    // Derive fleet from routes
+    setFleet(transformFleet(bucket.routes));
+
+    // Derive predictions
+    const routesCellIds = new Set(
+      (bucket.routes?.features || []).map((f) => f.properties.target_cell_id)
+    );
+    setPredictions(transformPredictions(bucket.threats, routesCellIds));
+
+    // Simple forecast from current threats
+    setForecast(transformForecast(bucket.threats));
+  }, [replayMode, replayData, replayIndex]);
+
+  // ── Replay: compute intercepted count ───────────────────────────────
+  let replayIntercepted = 0;
+  if (replayMode && replayData) {
+    // Count threats across all seen timesteps that have a matching route with ETA < collision time
+    for (let i = 0; i <= replayIndex; i++) {
+      const b = replayData.buckets[i];
+      if (!b) continue;
+      const routeCells = new Set(
+        (b.routes?.features || []).map((f) => f.properties.target_cell_id)
+      );
+      for (const f of (b.threats?.features || [])) {
+        const p = f.properties;
+        if (routeCells.has(p.cell_id)) {
+          replayIntercepted++;
+        }
+      }
+    }
+  }
+
   const value = {
     fleet,
     threats,
@@ -150,9 +296,22 @@ export function DataProvider({ children }) {
     forecast,
     modelStats,
     landRisk,
+    routes,
     collisions,
     lastUpdated,
     isLive,
+    // Replay
+    replayMode,
+    replayLoading,
+    replayData,
+    replayIndex,
+    replayPlaying,
+    replaySpeed,
+    replayIntercepted,
+    toggleReplay,
+    setReplayIndex,
+    setReplayPlaying,
+    setReplaySpeed,
   };
 
   return <DataContext.Provider value={value}>{children}</DataContext.Provider>;

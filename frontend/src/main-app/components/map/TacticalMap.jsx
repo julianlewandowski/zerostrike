@@ -79,6 +79,58 @@ const COLLISION_LINE = {
   paint: { 'line-color': '#ff2244', 'line-width': 2.5, 'line-opacity': 0.9 },
 };
 
+// Route line layers (depot → threat)
+const ROUTE_LINE = {
+  id: 'route-line',
+  type: 'line',
+  paint: {
+    'line-color': '#facc15',
+    'line-width': 2,
+    'line-opacity': 0.7,
+    'line-dasharray': [6, 4],
+  },
+};
+
+// Depot marker layers
+const DEPOT_POINTS = {
+  type: 'FeatureCollection',
+  features: [
+    { type: 'Feature', properties: { name: 'McClellan' },  geometry: { type: 'Point', coordinates: [-121.40, 38.67] } },
+    { type: 'Feature', properties: { name: 'Moffett' },    geometry: { type: 'Point', coordinates: [-122.05, 37.41] } },
+    { type: 'Feature', properties: { name: 'Ukiah' },      geometry: { type: 'Point', coordinates: [-123.20, 39.13] } },
+    { type: 'Feature', properties: { name: 'Fresno' },     geometry: { type: 'Point', coordinates: [-119.72, 36.77] } },
+    { type: 'Feature', properties: { name: 'Bakersfield' }, geometry: { type: 'Point', coordinates: [-119.05, 35.43] } },
+  ],
+};
+const DEPOT_CIRCLE = {
+  id: 'depot-circle',
+  type: 'circle',
+  paint: {
+    'circle-color': '#facc15',
+    'circle-radius': 5,
+    'circle-stroke-width': 1.5,
+    'circle-stroke-color': '#0b1121',
+    'circle-opacity': 0.85,
+  },
+};
+const DEPOT_LABEL = {
+  id: 'depot-label',
+  type: 'symbol',
+  layout: {
+    'text-field': ['get', 'name'],
+    'text-size': 10,
+    'text-offset': [0, 1.2],
+    'text-anchor': 'top',
+    'text-font': ['DIN Pro Medium', 'Arial Unicode MS Regular'],
+  },
+  paint: {
+    'text-color': '#facc15',
+    'text-halo-color': '#0b1121',
+    'text-halo-width': 1,
+    'text-opacity': 0.8,
+  },
+};
+
 // Trajectory line + tip layers
 const TRAJECTORY_LINE = {
   id: 'trajectory-line',
@@ -105,6 +157,7 @@ const TRAJECTORY_TIP = {
 const LAYER_META = [
   { key: 'drones',     label: 'DRONES' },
   { key: 'threats',    label: 'THREATS' },
+  { key: 'routes',     label: 'ROUTES' },
   { key: 'coverage',   label: 'COVERAGE' },
   { key: 'landRisk',   label: 'LAND RISK' },
   { key: 'collisions', label: 'COLLISIONS' },
@@ -154,13 +207,13 @@ function buildTrajectoryGeoJSON(threats) {
   return { type: 'FeatureCollection', features };
 }
 
-const DEFAULT_VIEW = { longitude: 14, latitude: 46, zoom: 4.2 };
+const DEFAULT_VIEW = { longitude: -121.5, latitude: 37.8, zoom: 6 };
 
 export default function TacticalMap({ drawMode: externalDrawMode, onDrawModeChange }) {
-  const { fleet, threats, landRisk, collisions } = useData();
+  const { fleet, threats, landRisk, routes, collisions } = useData();
 
   const [layers, setLayers] = useState({
-    drones: true, threats: true, coverage: true, landRisk: true, collisions: true,
+    drones: true, threats: true, routes: true, coverage: true, landRisk: true, collisions: true,
   });
   const [viewState, setViewState]   = useState({ ...DEFAULT_VIEW, pitch: 0, bearing: 0 });
   const [mapMode, setMapMode]       = useState('satellite');
@@ -379,6 +432,19 @@ export default function TacticalMap({ drawMode: externalDrawMode, onDrawModeChan
           <Source id="trajectories" type="geojson" data={trajectoryGeoJSON}>
             <Layer {...TRAJECTORY_LINE} />
             <Layer {...TRAJECTORY_TIP} />
+          </Source>
+        )}
+
+        {mapLoaded && layers.routes && routes?.features?.length > 0 && (
+          <Source id="route-lines" type="geojson" data={routes}>
+            <Layer {...ROUTE_LINE} />
+          </Source>
+        )}
+
+        {mapLoaded && layers.routes && (
+          <Source id="depots" type="geojson" data={DEPOT_POINTS}>
+            <Layer {...DEPOT_CIRCLE} />
+            <Layer {...DEPOT_LABEL} />
           </Source>
         )}
 

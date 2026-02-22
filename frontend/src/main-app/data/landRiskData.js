@@ -1,6 +1,7 @@
-// ── EU-THETA Land Risk Zones — Mediterranean basin ────────────────────
+// ── ZeroStrike Land Risk Zones — Northern California ────────────────
 // Static placeholder GeoJSON FeatureCollection.
-// Replaced by /api/map/land-risk when the backend is ready.
+// Replaced by /api/land-risk when the engine is running.
+// Coordinates within engine bbox: -124.5 to -118.0 lon, 36.0 to 39.5 lat
 //
 // Risk classes:
 //   critical          — high fuel dryness + steep terrain + population proximity
@@ -13,121 +14,95 @@ export const LAND_RISK = {
 
     // ── CRITICAL ZONES ─────────────────────────────────────────────────
 
-    // Attica / Athens — high fuel, dense urban interface, matches STRK-009
+    // Mendocino National Forest — high NDVI dryness, steep canyons, matches STRK-009
     {
       type: 'Feature',
-      properties: { id: 'LR-ATT', level: 'critical', name: 'Attica / Athens' },
+      properties: { id: 'LR-MEN', level: 'critical', name: 'Mendocino NF' },
       geometry: {
         type: 'Polygon',
         coordinates: [[
-          [23.0, 37.6], [24.4, 37.6], [24.4, 38.5],
-          [23.8, 38.6], [23.0, 38.5], [23.0, 37.6],
+          [-123.4, 39.1], [-122.4, 39.1], [-122.4, 39.9],
+          [-122.8, 40.0], [-123.4, 39.8], [-123.4, 39.1],
         ]],
       },
     },
 
-    // Valencia coast — matches STRK-007, dry Levante wind corridor
+    // SCU / Diablo Range — dry grass + oak, matches STRK-007
     {
       type: 'Feature',
-      properties: { id: 'LR-VAL', level: 'critical', name: 'Valencia Coast' },
+      properties: { id: 'LR-DIA', level: 'critical', name: 'Diablo Range' },
       geometry: {
         type: 'Polygon',
         coordinates: [[
-          [-1.2, 38.8], [0.4, 38.8], [0.4, 40.1],
-          [-0.6, 40.2], [-1.2, 40.0], [-1.2, 38.8],
+          [-121.9, 37.0], [-121.0, 37.0], [-121.0, 37.8],
+          [-121.4, 37.9], [-121.9, 37.7], [-121.9, 37.0],
         ]],
       },
     },
 
-    // Provence hills — matches WTHR-027, mistral-driven fire weather
+    // Santa Cruz Mountains — steep terrain, WUI, matches WTHR-027
     {
       type: 'Feature',
-      properties: { id: 'LR-PRV', level: 'critical', name: 'Provence Hills' },
+      properties: { id: 'LR-SCZ', level: 'critical', name: 'Santa Cruz Mtns' },
       geometry: {
         type: 'Polygon',
         coordinates: [[
-          [4.5, 43.0], [6.6, 43.0], [6.6, 44.1],
-          [5.8, 44.3], [4.5, 44.1], [4.5, 43.0],
+          [-122.5, 36.9], [-121.8, 36.9], [-121.8, 37.4],
+          [-122.1, 37.5], [-122.5, 37.3], [-122.5, 36.9],
         ]],
       },
     },
 
-    // Western Sardinia — dry macchia, steep terrain, low population
+    // Sacramento foothills — dry grass + urban interface
     {
       type: 'Feature',
-      properties: { id: 'LR-SAR', level: 'critical', name: 'Western Sardinia' },
+      properties: { id: 'LR-SAC', level: 'critical', name: 'Sacramento Foothills' },
       geometry: {
         type: 'Polygon',
         coordinates: [[
-          [8.0, 39.5], [9.1, 39.5], [9.1, 40.9],
-          [8.5, 41.2], [8.0, 40.8], [8.0, 39.5],
+          [-121.8, 38.3], [-120.8, 38.3], [-120.8, 39.0],
+          [-121.2, 39.2], [-121.8, 39.0], [-121.8, 38.3],
         ]],
       },
     },
 
     // ── MODERATE ZONES ─────────────────────────────────────────────────
 
-    // Broader Attica buffer
+    // North Coast Range buffer
     {
       type: 'Feature',
-      properties: { id: 'LR-ATT-M', level: 'moderate', name: 'Central Greece buffer' },
+      properties: { id: 'LR-NCR-M', level: 'moderate', name: 'North Coast Range buffer' },
       geometry: {
         type: 'Polygon',
         coordinates: [[
-          [22.0, 37.0], [25.5, 37.0], [25.5, 39.2],
-          [23.8, 39.5], [22.0, 39.2], [22.0, 37.0],
+          [-124.0, 38.5], [-122.0, 38.5], [-122.0, 40.0],
+          [-123.0, 40.5], [-124.0, 40.0], [-124.0, 38.5],
         ]],
       },
     },
 
-    // Iberian east coast buffer (Catalonia + Valencia hinterland)
+    // Central Valley floor buffer (Sacramento to Fresno)
     {
       type: 'Feature',
-      properties: { id: 'LR-IB-M', level: 'moderate', name: 'Eastern Iberia buffer' },
+      properties: { id: 'LR-CV-M', level: 'moderate', name: 'Central Valley buffer' },
       geometry: {
         type: 'Polygon',
         coordinates: [[
-          [-2.0, 38.0], [1.5, 38.0], [1.5, 41.5],
-          [-0.2, 42.0], [-2.0, 41.5], [-2.0, 38.0],
+          [-122.0, 36.5], [-119.5, 36.5], [-119.5, 38.5],
+          [-120.5, 39.0], [-122.0, 38.5], [-122.0, 36.5],
         ]],
       },
     },
 
-    // Southern France / Rhône corridor
+    // Sierra foothills buffer
     {
       type: 'Feature',
-      properties: { id: 'LR-FR-M', level: 'moderate', name: 'Rhône–Var corridor' },
+      properties: { id: 'LR-SIE-M', level: 'moderate', name: 'Sierra Foothills buffer' },
       geometry: {
         type: 'Polygon',
         coordinates: [[
-          [3.5, 42.5], [7.5, 42.5], [7.5, 44.5],
-          [5.5, 45.0], [3.5, 44.5], [3.5, 42.5],
-        ]],
-      },
-    },
-
-    // Sardinia + Corsica buffer
-    {
-      type: 'Feature',
-      properties: { id: 'LR-SAR-M', level: 'moderate', name: 'Tyrrhenian islands buffer' },
-      geometry: {
-        type: 'Polygon',
-        coordinates: [[
-          [7.5, 38.8], [10.0, 38.8], [10.0, 42.0],
-          [8.5, 42.5], [7.5, 42.0], [7.5, 38.8],
-        ]],
-      },
-    },
-
-    // Southern Italy (Calabria / Sicily)
-    {
-      type: 'Feature',
-      properties: { id: 'LR-SIT-M', level: 'moderate', name: 'Calabria & Sicily' },
-      geometry: {
-        type: 'Polygon',
-        coordinates: [[
-          [12.0, 36.5], [15.5, 36.5], [15.5, 39.5],
-          [14.0, 40.0], [12.0, 39.5], [12.0, 36.5],
+          [-120.5, 36.5], [-118.5, 36.5], [-118.5, 38.5],
+          [-119.5, 39.0], [-120.5, 38.5], [-120.5, 36.5],
         ]],
       },
     },
@@ -135,41 +110,41 @@ export const LAND_RISK = {
     // ── NATURAL FIRE ZONES ─────────────────────────────────────────────
     // Ecologically beneficial fire — NOT to be suppressed
 
-    // Iberian interior (Portugal / western Spain)
+    // Sierra Nevada high country — prescribed burn zones
     {
       type: 'Feature',
-      properties: { id: 'LR-PT-N', level: 'natural_fire_zone', name: 'Iberian interior shrubland' },
+      properties: { id: 'LR-SNV-N', level: 'natural_fire_zone', name: 'Sierra Nevada high country' },
       geometry: {
         type: 'Polygon',
         coordinates: [[
-          [-9.0, 37.5], [-6.5, 37.5], [-6.5, 40.5],
-          [-8.0, 41.0], [-9.0, 40.5], [-9.0, 37.5],
+          [-119.5, 36.5], [-118.0, 36.5], [-118.0, 38.0],
+          [-118.8, 38.5], [-119.5, 38.0], [-119.5, 36.5],
         ]],
       },
     },
 
-    // Peloponnese / southern Greece scrubland
+    // Klamath / Trinity wilderness
     {
       type: 'Feature',
-      properties: { id: 'LR-PEL-N', level: 'natural_fire_zone', name: 'Peloponnese scrubland' },
+      properties: { id: 'LR-KTW-N', level: 'natural_fire_zone', name: 'Klamath-Trinity wilderness' },
       geometry: {
         type: 'Polygon',
         coordinates: [[
-          [21.5, 36.5], [23.0, 36.5], [23.0, 37.5],
-          [22.2, 37.8], [21.5, 37.5], [21.5, 36.5],
+          [-124.0, 40.5], [-122.5, 40.5], [-122.5, 41.5],
+          [-123.2, 41.8], [-124.0, 41.5], [-124.0, 40.5],
         ]],
       },
     },
 
-    // Anatolian coastal scrub (Turkey border zone)
+    // Carrizo Plain grassland
     {
       type: 'Feature',
-      properties: { id: 'LR-TUR-N', level: 'natural_fire_zone', name: 'Aegean coastal scrub' },
+      properties: { id: 'LR-CPG-N', level: 'natural_fire_zone', name: 'Carrizo Plain grassland' },
       geometry: {
         type: 'Polygon',
         coordinates: [[
-          [26.0, 37.0], [28.5, 37.0], [28.5, 38.5],
-          [27.0, 39.0], [26.0, 38.5], [26.0, 37.0],
+          [-120.5, 35.0], [-119.0, 35.0], [-119.0, 35.8],
+          [-119.8, 36.0], [-120.5, 35.8], [-120.5, 35.0],
         ]],
       },
     },

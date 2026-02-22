@@ -1,18 +1,19 @@
-// ── EU-THETA operational zone: Mediterranean basin ──────────────────────
+// ── ZeroStrike operational zone: Northern California ──────────────────
+// Coordinates aligned with engine bbox: -124.5 to -118.0 lon, 36.0 to 39.5 lat
+// Depot positions from engine/app/engine/routing.py
+
 export const DRONES = [
-  { id: 'ZS-01', lat: 38.20, lng:  23.70, status: 'deployed', battery: 78, mission: 'SEED-ZONE-ALPHA' },
-  { id: 'ZS-02', lat: 39.47, lng:  -0.38, status: 'deployed', battery: 65, mission: 'SEED-ZONE-BETA'  },
-  { id: 'ZS-03', lat: 42.10, lng:   2.60, status: 'standby',  battery: 100,mission: 'STANDBY'        },
-  { id: 'ZS-04', lat: 43.40, lng:   5.20, status: 'warning',  battery: 22, mission: 'RTB'             },
-  { id: 'ZS-05', lat: 37.70, lng:  -7.10, status: 'standby',  battery: 95, mission: 'STANDBY'        },
-  { id: 'ZS-06', lat: 38.60, lng:  23.80, status: 'deployed', battery: 84, mission: 'PATROL-AEGEAN'   },
-  { id: 'ZS-07', lat: 37.90, lng:  22.40, status: 'standby',  battery: 91, mission: 'STANDBY'        },
+  { id: 'ZS-01', lat: 38.67, lng: -121.40, status: 'deployed', battery: 78, mission: 'SEED-ZONE-ALPHA' },   // McClellan
+  { id: 'ZS-02', lat: 37.41, lng: -122.05, status: 'deployed', battery: 65, mission: 'SEED-ZONE-BETA'  },   // Moffett
+  { id: 'ZS-03', lat: 39.13, lng: -123.20, status: 'standby',  battery: 100,mission: 'STANDBY'         },   // Ukiah
+  { id: 'ZS-04', lat: 36.77, lng: -119.72, status: 'warning',  battery: 22, mission: 'RTB'              },   // Fresno
+  { id: 'ZS-05', lat: 35.43, lng: -119.05, status: 'standby',  battery: 95, mission: 'STANDBY'         },   // Bakersfield
 ];
 
 export const THREATS = [
-  { id: 'STRK-009', lat: 38.05, lng: 23.85, probability: 91, radiusKm: 42, level: 'critical', heading: 220, speedKmh: 18, etaMin: 18 }, // Attica / Athens
-  { id: 'STRK-007', lat: 39.47, lng: -0.50, probability: 67, radiusKm: 34, level: 'warning',  heading: 155, speedKmh: 12, etaMin: 41 }, // Valencia coast
-  { id: 'WTHR-027', lat: 43.53, lng:  5.45, probability: 48, radiusKm: 28, level: 'watch',    heading: 190, speedKmh:  8, etaMin: 73 }, // Provence
+  { id: 'STRK-009', lat: 39.50, lng: -122.90, probability: 91, radiusKm: 42, level: 'critical', heading: 220, speedKmh: 18, etaMin: 18 }, // Mendocino NF
+  { id: 'STRK-007', lat: 37.40, lng: -121.50, probability: 67, radiusKm: 34, level: 'warning',  heading: 155, speedKmh: 12, etaMin: 41 }, // Diablo Range
+  { id: 'WTHR-027', lat: 37.10, lng: -122.10, probability: 48, radiusKm: 28, level: 'watch',    heading: 190, speedKmh:  8, etaMin: 73 }, // Santa Cruz Mtns
 ];
 
 // Seeding radius per deployed drone (km)

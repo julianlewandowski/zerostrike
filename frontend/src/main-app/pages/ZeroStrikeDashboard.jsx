@@ -2,103 +2,32 @@ import { useState, useEffect, useRef } from 'react';
 import Map from 'react-map-gl/mapbox';
 import 'mapbox-gl/dist/mapbox-gl.css';
 import '../styles/zerostrike.css';
+import { useData } from '../context/DataContext';
+import TimelineScrubber from '../components/replay/TimelineScrubber';
+import SplitCounter from '../components/replay/SplitCounter';
 
-const TOKEN        = import.meta.env.VITE_MAPBOX_TOKEN;
-// Add VITE_ANTHROPIC_API_KEY=sk-ant-... to your frontend/.env file
-const ANTHROPIC_KEY = import.meta.env.VITE_ANTHROPIC_API_KEY;
-const MODEL        = 'claude-sonnet-4-6';
+const TOKEN = import.meta.env.VITE_MAPBOX_TOKEN;
 
 /* ── Map init view ───────────────────────────────────────────────────── */
-const INIT_VIEW = { longitude: -122.05, latitude: 37.41, zoom: 10.5, pitch: 0, bearing: 0 };
+const INIT_VIEW = { longitude: -121.5, latitude: 37.8, zoom: 6, pitch: 0, bearing: 0 };
 
-/* ── Guess city from coordinates ─────────────────────────────────────── */
-function guessLocation(lat, lng) {
-  if (lat > 52 && lat < 55 && lng > -8  && lng < -5)  return 'Dublin, Ireland';
-  if (lat > 36 && lat < 39 && lng > -123 && lng < -121) return 'Bay Area, California, USA';
-  if (lat > 51 && lat < 52 && lng > -1  && lng < 1)   return 'London, UK';
-  if (lat > 48 && lat < 49 && lng > 2   && lng < 3)   return 'Paris, France';
-  if (lat > 40 && lat < 42 && lng > -4  && lng < 4)   return 'Madrid Region, Spain';
-  if (lat > 37 && lat < 38 && lng > 23  && lng < 24)  return 'Athens, Greece';
-  return `${Math.abs(lat).toFixed(3)}°${lat >= 0 ? 'N' : 'S'}, ${Math.abs(lng).toFixed(3)}°${lng >= 0 ? 'E' : 'W'}`;
-}
+/* ── Tag colors for agent response parsing ────────────────────────────── */
+const TAG_COLORS = {
+  SCAN:     '#22d3ee',
+  ANALYSIS: '#60a5fa',
+  DECISION: '#4ade80',
+  ALERT:    '#ef4444',
+  STATUS:   '#94a3b8',
+};
 
-/* ── Build system prompt with live dashboard context ─────────────────── */
-function buildSystemPrompt(ctx) {
-  return `You are ZeroStrike Agent — an autonomous AI tactical intelligence system embedded in the ZeroStrike Wildfire Prevention Mission Control dashboard.
-
-MISSION: Prevent wildfires by coordinating cloud-seeding drone deployment to neutralize dry lightning strike zones before ignition occurs. You work in real-time alongside human operators.
-
-━━ LIVE DASHBOARD STATE ━━━━━━━━━━━━━━━━━━━━━━━━━━━
-Map Focus     : ${ctx.location}
-Coordinates   : ${ctx.lat}°N, ${ctx.lng}°${ctx.lngDir}
-Zoom Level    : ${ctx.zoom}
-
-THREAT STATUS
-  Active Threats       : ${ctx.threats}
-  Highest Risk Zone    : r25c52 (CRITICAL)
-  Fire Weather Index   : 74 / 100
-  Lightning prob (6h)  : 67%
-
-FLEET STATUS
-  Drones Deployed      : ${ctx.dronesDeployed} / 9 total
-  Fleet Operational    : 7 / 9
-  Drone Battery        : ${ctx.battery} / 4666 mAh
-  Drone Core Temp      : ${ctx.droneTemp}°C
-  Avg Response Time    : ${ctx.avgResponse} min
-
-ATMOSPHERIC CONDITIONS
-  Area Monitored       : ${ctx.area} ha
-  Wind                 : 7 m/s NW
-  Ambient Temp         : 36°C
-  Humidity             : 14%
-
-RECENT ACTIVITY LOG
-${ctx.recentActivity}
-━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
-
-You have full access to and can coordinate:
-- Drone fleet dispatch, recall, reroute, hold, and formation commands
-- Atmospheric sensor network (12 stations, real-time telemetry)
-- Satellite imagery and NOAA fire-weather model integration
-- Cloud-seeding payload management (Silver Iodide canisters)
-- No-fly zone enforcement and airspace deconfliction
-- Threat classification and escalation protocols
-- Mission logging and incident reporting
-
-COMMUNICATION PROTOCOL
-- Concise, tactical, decisive — think military brevity
-- Reason carefully through complex multi-step decisions before acting
-- When deploying assets: state action, rationale, ETA, coverage radius, success probability
-- Flag decisions requiring human operator confirmation when high-consequence
-- Respond in plain text (no markdown headers/bullets in responses, just clear sentences)`;
-}
-
-/* ── Stream from Claude API with extended thinking ───────────────────── */
-async function streamClaude({ messages, systemPrompt, onThinking, onText, onDone, onError }) {
-  if (!ANTHROPIC_KEY) {
-    onError('VITE_ANTHROPIC_API_KEY not set. Add it to frontend/.env and restart the dev server.');
-    return;
-  }
+/* ── Stream SSE from engine agent endpoints ──────────────────────────── */
+async function streamFromEngine(endpoint, body, { onText, onDone, onError }) {
   try {
-    const res = await fetch('https://api.anthropic.com/v1/messages', {
+    const res = await fetch(`/api${endpoint}`, {
       method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        'x-api-key': ANTHROPIC_KEY,
-        'anthropic-version': '2023-06-01',
-        'anthropic-beta': 'interleaved-thinking-2025-05-14',
-        'anthropic-dangerous-direct-browser-access': 'true',
-      },
-      body: JSON.stringify({
-        model: MODEL,
-        max_tokens: 16000,
-        thinking: { type: 'enabled', budget_tokens: 8000 },
-        stream: true,
-        system: systemPrompt,
-        messages,
-      }),
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(body),
     });
-
     if (!res.ok) {
       let msg = `HTTP ${res.status}`;
       try { const j = await res.json(); msg = j.error?.message || msg; } catch {}
@@ -106,10 +35,9 @@ async function streamClaude({ messages, systemPrompt, onThinking, onText, onDone
       return;
     }
 
-    const reader  = res.body.getReader();
+    const reader = res.body.getReader();
     const decoder = new TextDecoder();
-    let buffer    = '';
-    let blockType = null;
+    let buffer = '';
 
     while (true) {
       const { done, value } = await reader.read();
@@ -121,17 +49,11 @@ async function streamClaude({ messages, systemPrompt, onThinking, onText, onDone
       for (const line of lines) {
         if (!line.startsWith('data: ')) continue;
         const raw = line.slice(6).trim();
-        if (!raw || raw === '[DONE]') continue;
+        if (!raw) continue;
         try {
           const evt = JSON.parse(raw);
-          if (evt.type === 'content_block_start') {
-            blockType = evt.content_block?.type ?? null;
-          } else if (evt.type === 'content_block_delta') {
-            if (blockType === 'thinking' && evt.delta?.thinking) onThinking(evt.delta.thinking);
-            else if (blockType === 'text'    && evt.delta?.text)    onText(evt.delta.text);
-          } else if (evt.type === 'message_stop') {
-            onDone(); return;
-          }
+          if (evt.type === 'thinking' && evt.content) onText(evt.content);
+          else if (evt.type === 'done') { onDone(); return; }
         } catch {}
       }
     }
@@ -141,6 +63,18 @@ async function streamClaude({ messages, systemPrompt, onThinking, onText, onDone
   }
 }
 
+/* ── Parse agent text into tagged system messages ────────────────────── */
+function parseAgentLines(text) {
+  return text.split('\n').filter(Boolean).map((line) => {
+    const match = line.match(/^\[(\w+)\]\s*(.*)/);
+    if (match) {
+      const tag = match[1];
+      return { tag, text: match[2], color: TAG_COLORS[tag] || '#94a3b8' };
+    }
+    return { tag: null, text: line, color: '#c8cdd6' };
+  });
+}
+
 /* ── Utilities ───────────────────────────────────────────────────────── */
 const nowStr  = () => new Date().toTimeString().slice(0, 8);
 let   _uid    = 0;
@@ -148,26 +82,7 @@ const nextId  = (pfx = 'msg') => `${pfx}-${++_uid}-${Date.now()}`;
 
 /* ── Initial chat state ──────────────────────────────────────────────── */
 const INITIAL_CHAT = [
-  { id: nextId('s'), type: 'system', time: '14:19:19', msg: 'IR camera calibrated — thermal baseline set',    color: '#22d3ee' },
-  { id: nextId('s'), type: 'system', time: '14:19:44', msg: 'Acoustic sensor ping — sector 4 nominal',        color: '#94a3b8' },
-  { id: nextId('s'), type: 'system', time: '14:20:07', msg: 'LIDAR sweep — obstacle map updated',             color: '#22d3ee' },
-  { id: nextId('s'), type: 'system', time: '14:20:35', msg: 'Reclassifying zone r25c52 → critical',           color: '#facc15' },
-  {
-    id: nextId('a'), type: 'assistant', status: 'done', time: '14:20:41',
-    content: 'ZeroStrike Agent online. All systems nominal. Fleet: 7/9 drones operational, 2 deployed. Monitoring 243 ha across active threat zones. Lightning probability elevated at 67% for next 6h window. Ready for commands.',
-    thinking: '',
-  },
-];
-
-const LIVE_POOL = [
-  { color: '#ef4444', msg: 'Motion spike: quadrant NW-3 active' },
-  { color: '#60a5fa', msg: 'Drone-6 launched — heading bearing 045°' },
-  { color: '#facc15', msg: 'Threat level adjusted: zone r18c22 → watch' },
-  { color: '#94a3b8', msg: 'Full sweep complete — 97.3% coverage' },
-  { color: '#ef4444', msg: 'Anomalous RF signature — triangulating' },
-  { color: '#22d3ee', msg: 'Satellite uplink confirmed — data synced' },
-  { color: '#f97316', msg: 'Cloud-seeding payload check complete — 94%' },
-  { color: '#4ade80', msg: 'Route delta computed: sector 7 → corridor B' },
+  { id: nextId('s'), type: 'system', time: nowStr(), msg: 'Initializing threat analysis agent...', color: '#22d3ee' },
 ];
 
 /* ── AgentMessage component ──────────────────────────────────────────── */
@@ -419,6 +334,18 @@ function LiveFeedCamera() {
 /*  Main dashboard                                                        */
 /* ══════════════════════════════════════════════════════════════════════ */
 export default function ZeroStrikeDashboard() {
+  /* ── Data context (for replay) ── */
+  let dataCtx = null;
+  try { dataCtx = useData(); } catch { /* outside DataProvider — no replay */ }
+
+  const {
+    replayMode = false, replayLoading = false, replayData = null,
+    replayIndex = 0, replayPlaying = false, replaySpeed = 1,
+    replayIntercepted = 0,
+    toggleReplay, setReplayIndex, setReplayPlaying, setReplaySpeed,
+    threats: ctxThreats = [],
+  } = dataCtx || {};
+
   /* ── Map state ── */
   const [viewState, setViewState]         = useState(INIT_VIEW);
   const [drawMode, setDrawMode]           = useState(false);
@@ -433,105 +360,60 @@ export default function ZeroStrikeDashboard() {
   const [chatMessages, setChatMessages]   = useState(INITIAL_CHAT);
   const [agentInput, setAgentInput]       = useState('');
   const [isProcessing, setIsProcessing]   = useState(false);
-  const historyRef   = useRef([]);   // Claude API conversation history
-  const livePoolIdx  = useRef(0);
   const feedRef      = useRef(null);
   const processingRef = useRef(false);
+  const prevThreatCount = useRef(null);
+  const mapMoveTimer = useRef(null);
+  const initialLoadDone = useRef(false);
 
   /* ── Auto-scroll chat feed ── */
   useEffect(() => {
     if (feedRef.current) feedRef.current.scrollTop = feedRef.current.scrollHeight;
   }, [chatMessages]);
 
-  /* ── Live system-event ticker ── */
-  useEffect(() => {
-    const id = setInterval(() => {
-      const pool = LIVE_POOL[livePoolIdx.current % LIVE_POOL.length];
-      livePoolIdx.current++;
-      setChatMessages((prev) => [...prev, { id: nextId('s'), type: 'system', time: nowStr(), ...pool }]);
-    }, 8000);
-    return () => clearInterval(id);
-  }, []);
-
-  /* ── Build dashboard context snapshot ── */
-  const getContext = () => {
-    const lat = viewState.latitude;
-    const lng = viewState.longitude;
-    return {
-      location:     guessLocation(lat, lng),
-      lat:          lat.toFixed(4),
-      lng:          Math.abs(lng).toFixed(4),
-      lngDir:       lng >= 0 ? 'E' : 'W',
-      zoom:         viewState.zoom.toFixed(1),
-      threats:      12,
-      dronesDeployed: 2,
-      area:         243.4,
-      avgResponse:  4.2,
-      battery:      4364,
-      droneTemp:    0,
-      recentActivity: chatMessages
-        .filter((m) => m.type === 'system')
-        .slice(-5)
-        .map((m) => `  [${m.time}] ${m.msg}`)
-        .join('\n') || '  No recent events',
-    };
-  };
-
-  /* ── Send message to Claude ── */
-  const sendMessage = async () => {
-    const text = agentInput.trim();
-    if (!text || processingRef.current) return;
-
-    setAgentInput('');
+  /* ── Helper: stream an agent response into the chat feed ── */
+  const streamAgent = async (endpoint, body) => {
+    if (processingRef.current) return;
     processingRef.current = true;
     setIsProcessing(true);
 
-    const now       = nowStr();
-    const userId    = nextId('u');
-    const agentId   = nextId('a');
-
-    // Add user bubble immediately
-    setChatMessages((prev) => [...prev, { id: userId, type: 'user', content: text, time: now }]);
-    // Add agent placeholder
-    setChatMessages((prev) => [...prev, { id: agentId, type: 'assistant', content: '', thinking: '', status: 'thinking', time: now }]);
-
-    const apiMessages = [...historyRef.current, { role: 'user', content: text }];
-    const systemPrompt = buildSystemPrompt(getContext());
-
-    let accThinking = '';
-    let accText     = '';
+    let accText = '';
 
     await new Promise((resolve) => {
-      streamClaude({
-        messages: apiMessages,
-        systemPrompt,
-        onThinking: (chunk) => {
-          accThinking += chunk;
-          setChatMessages((prev) =>
-            prev.map((m) => m.id === agentId ? { ...m, thinking: accThinking, status: 'thinking' } : m)
-          );
-        },
+      streamFromEngine(endpoint, body, {
         onText: (chunk) => {
           accText += chunk;
-          setChatMessages((prev) =>
-            prev.map((m) => m.id === agentId ? { ...m, content: accText, status: 'streaming' } : m)
-          );
+          // Parse completed lines into system messages
+          const lines = parseAgentLines(accText);
+          const msgs = lines.map((ln, i) => ({
+            id: nextId('s'),
+            type: 'system',
+            time: nowStr(),
+            msg: ln.tag ? `[${ln.tag}] ${ln.text}` : ln.text,
+            color: ln.color,
+          }));
+          // Replace all pending agent lines with latest parse
+          setChatMessages((prev) => {
+            const base = prev.filter((m) => !m._agentBatch);
+            return [...base, ...msgs.map((m) => ({ ...m, _agentBatch: true }))];
+          });
         },
         onDone: () => {
-          setChatMessages((prev) =>
-            prev.map((m) => m.id === agentId ? { ...m, content: accText, thinking: accThinking, status: 'done' } : m)
-          );
-          // Update conversation history with thinking blocks preserved
-          const assistantContent = [];
-          if (accThinking) assistantContent.push({ type: 'thinking', thinking: accThinking });
-          assistantContent.push({ type: 'text', text: accText });
-          historyRef.current = [...apiMessages, { role: 'assistant', content: assistantContent }];
+          // Finalize: remove batch marker
+          setChatMessages((prev) => prev.map((m) => {
+            if (m._agentBatch) {
+              const { _agentBatch, ...rest } = m;
+              return rest;
+            }
+            return m;
+          }));
           resolve();
         },
         onError: (err) => {
-          setChatMessages((prev) =>
-            prev.map((m) => m.id === agentId ? { ...m, content: err, status: 'error' } : m)
-          );
+          setChatMessages((prev) => [...prev, {
+            id: nextId('s'), type: 'system', time: nowStr(),
+            msg: `Agent error: ${err}`, color: '#ef4444',
+          }]);
           resolve();
         },
       });
@@ -539,6 +421,63 @@ export default function ZeroStrikeDashboard() {
 
     processingRef.current = false;
     setIsProcessing(false);
+  };
+
+  /* ── Trigger: periodic scan on page load ── */
+  useEffect(() => {
+    const timer = setTimeout(() => {
+      streamAgent('/agent/trigger', { trigger: 'periodic_scan' }).then(() => {
+        initialLoadDone.current = true;
+      });
+    }, 1500); // slight delay for UX
+    return () => clearTimeout(timer);
+  }, []);
+
+  /* ── Trigger: zone focus on map movement (2s debounce) ── */
+  useEffect(() => {
+    if (!initialLoadDone.current) return; // skip until initial scan completes
+    if (mapMoveTimer.current) clearTimeout(mapMoveTimer.current);
+    mapMoveTimer.current = setTimeout(() => {
+      if (processingRef.current) return;
+      streamAgent('/agent/trigger', {
+        trigger: 'zone_focus',
+        data: {
+          lat: viewState.latitude,
+          lon: viewState.longitude,
+          map_focus: { lat: viewState.latitude, lon: viewState.longitude, zoom: viewState.zoom },
+        },
+      });
+    }, 2000);
+    return () => { if (mapMoveTimer.current) clearTimeout(mapMoveTimer.current); };
+  }, [viewState.latitude, viewState.longitude]);
+
+  /* ── Trigger: threat count change ── */
+  useEffect(() => {
+    const count = ctxThreats?.length ?? 0;
+    if (prevThreatCount.current !== null && prevThreatCount.current !== count) {
+      streamAgent('/agent/trigger', {
+        trigger: 'metric_change',
+        data: { old: prevThreatCount.current, new: count },
+      });
+    }
+    prevThreatCount.current = count;
+  }, [ctxThreats?.length]);
+
+  /* ── Send user message to agent ── */
+  const sendMessage = async () => {
+    const text = agentInput.trim();
+    if (!text || processingRef.current) return;
+
+    setAgentInput('');
+
+    // Add user bubble
+    setChatMessages((prev) => [...prev, { id: nextId('u'), type: 'user', content: text, time: nowStr() }]);
+
+    // Stream agent response
+    await streamAgent('/agent/chat', {
+      message: text,
+      map_focus: { lat: viewState.latitude, lon: viewState.longitude, zoom: viewState.zoom },
+    });
   };
 
   /* ── Map search ── */
@@ -637,9 +576,38 @@ export default function ZeroStrikeDashboard() {
               <span className="material-icons-outlined" style={{ fontSize: 14 }}>schedule</span>
               <LiveClock />
             </div>
+            {/* LIVE / REPLAY toggle */}
+            {toggleReplay && (
+              <div style={{ display: 'flex', gap: 2, marginRight: 4 }}>
+                <button
+                  onClick={!replayMode ? undefined : toggleReplay}
+                  style={{
+                    background: !replayMode ? 'rgba(34,197,94,0.15)' : 'transparent',
+                    border: `1px solid ${!replayMode ? 'rgba(34,197,94,0.4)' : 'rgba(200,205,214,0.15)'}`,
+                    color: !replayMode ? '#22c55e' : 'rgba(200,205,214,0.35)',
+                    fontSize: 8, padding: '3px 8px', letterSpacing: '0.1em',
+                    cursor: replayMode ? 'pointer' : 'default', fontFamily: 'inherit',
+                  }}
+                >
+                  LIVE
+                </button>
+                <button
+                  onClick={replayLoading ? undefined : toggleReplay}
+                  style={{
+                    background: replayMode ? 'rgba(249,115,22,0.15)' : 'transparent',
+                    border: `1px solid ${replayMode ? 'rgba(249,115,22,0.4)' : 'rgba(200,205,214,0.15)'}`,
+                    color: replayMode ? '#f97316' : 'rgba(200,205,214,0.35)',
+                    fontSize: 8, padding: '3px 8px', letterSpacing: '0.1em',
+                    cursor: replayLoading ? 'wait' : 'pointer', fontFamily: 'inherit',
+                  }}
+                >
+                  {replayLoading ? 'LOADING...' : 'REPLAY'}
+                </button>
+              </div>
+            )}
             <div style={{ display: 'flex', alignItems: 'center', gap: 5 }}>
-              <div style={{ width: 6, height: 6, background: '#22c55e', animation: 'zs-pulse 1.4s ease-in-out infinite' }} />
-              <span style={{ fontSize: 9, color: '#22c55e', letterSpacing: '0.12em' }}>ONLINE</span>
+              <div style={{ width: 6, height: 6, background: replayMode ? '#f97316' : '#22c55e', animation: 'zs-pulse 1.4s ease-in-out infinite' }} />
+              <span style={{ fontSize: 9, color: replayMode ? '#f97316' : '#22c55e', letterSpacing: '0.12em' }}>{replayMode ? 'REPLAY' : 'ONLINE'}</span>
             </div>
           </div>
         </header>
@@ -799,6 +767,27 @@ export default function ZeroStrikeDashboard() {
                 </div>
               ))}
             </div>
+
+            {/* Replay: Split Counter */}
+            {replayMode && replayData && (
+              <SplitCounter
+                progress={replayData.timestamps.length > 1 ? replayIndex / (replayData.timestamps.length - 1) : 0}
+                interceptedCount={replayIntercepted}
+              />
+            )}
+
+            {/* Replay: Timeline Scrubber */}
+            {replayMode && replayData && (
+              <TimelineScrubber
+                timestamps={replayData.timestamps}
+                currentIndex={replayIndex}
+                playing={replayPlaying}
+                speed={replaySpeed}
+                onSeek={setReplayIndex}
+                onTogglePlay={() => setReplayPlaying((p) => !p)}
+                onSetSpeed={setReplaySpeed}
+              />
+            )}
 
             <div className="zs-map-label zs-map-label-bottom" style={{ pointerEvents: 'auto' }}>
               <button className="zs-label-btn" style={{ display: 'flex', alignItems: 'center', gap: 4 }}>

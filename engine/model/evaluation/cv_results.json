@@ -1,0 +1,20 @@
+{
+  "aucpr_mean": 0.7819830789903011,
+  "aucpr_std": 0.01676079626212145,
+  "aucroc_mean": 0.9646861797306181,
+  "aucroc_std": 0.0012306668723705409,
+  "feature_importance": {
+    "slope": 0.243913471698761,
+    "low_level_rh": 0.14511559903621674,
+    "ndvi_dryness": 0.14435340464115143,
+    "fuel_type": 0.13218797743320465,
+    "dewpoint_depression": 0.12016218155622482,
+    "precip_efficiency": 0.08212750405073166,
+    "cape": 0.06780755519866943,
+    "wind_speed_kmh": 0.06433237344026566,
+    "cloud_base_height_m": 0.0
+  },
+  "n_samples": 31922,
+  "n_positives": 2902,
+  "n_negatives": 29020
+}

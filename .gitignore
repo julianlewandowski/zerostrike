@@ -31,3 +31,8 @@ venv/
 __pycache__/
 *.pyc
 *.pyo
+
+# ERA5 downloads and derived training features (hundreds of MB).
+# Regenerate with engine/data/era5/download_era5.py and process_era5.py
+engine/data/era5/raw/
+engine/data/era5/processed/
