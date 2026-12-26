@@ -126,12 +126,12 @@ export default function ForecastPanel() {
         <div className="forecast-section-title">Model Performance</div>
         <div style={{ display: 'flex', flexDirection: 'column', gap: 2 }}>
           {[
-            { label: '24h Accuracy',   value: `${modelStats.accuracy24h}%`,      className: 'green' },
-            { label: 'False Positive', value: `${modelStats.falsePositive}%`,    className: '' },
-            { label: 'Total Preds',    value: modelStats.totalPredictions,        className: 'cyan' },
-            { label: 'Data Points',    value: modelStats.dataPoints,              className: '' },
-            { label: 'Version',        value: modelStats.version,                 className: 'cyan' },
-            { label: 'Last Trained',   value: modelStats.lastTrained,             className: '' },
+            { label: '24h Accuracy',   value: modelStats ? `${modelStats.accuracy24h}%` : '—',      className: 'green' },
+            { label: 'False Positive', value: modelStats ? `${modelStats.falsePositive}%` : '—',    className: '' },
+            { label: 'Total Preds',    value: modelStats?.totalPredictions,        className: 'cyan' },
+            { label: 'Data Points',    value: modelStats?.dataPoints,              className: '' },
+            { label: 'Version',        value: modelStats?.version,                 className: 'cyan' },
+            { label: 'Last Trained',   value: modelStats?.lastTrained,             className: '' },
           ].map(({ label, value, className }) => (
             <div key={label} className="model-stat-row">
               <span className="model-stat-label">{label}</span>

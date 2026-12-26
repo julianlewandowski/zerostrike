@@ -1,10 +1,6 @@
 import { createContext, useContext, useState, useEffect, useRef, useCallback } from 'react';
 import * as api from '../services/api';
 import { transformThreats, transformFleet, transformPredictions, transformForecast } from '../services/api';
-import { DRONES as MAP_DRONES, THREATS } from '../data/mapData';
-import { DRONES_DETAIL } from '../data/droneData';
-import { PREDICTIONS, FORECAST_24H, MODEL_STATS } from '../data/predictionData';
-import { LAND_RISK } from '../data/landRiskData';
 import { circleRing } from '../data/mapData';
 
 // ── Point-in-polygon (ray-casting) ─────────────────────────────────────
@@ -48,12 +44,6 @@ function computeCollisions(threats, landRisk) {
     : null;
 }
 
-// ── Merge depot positions into DRONES_DETAIL ──────────────────────────
-const INITIAL_FLEET = DRONES_DETAIL.map((d) => {
-  const mapDrone = MAP_DRONES.find((m) => m.id === d.id);
-  return mapDrone ? { ...d, lat: mapDrone.lat, lng: mapDrone.lng } : d;
-});
-
 const EMPTY_FC = { type: 'FeatureCollection', features: [] };
 
 // ── Context ────────────────────────────────────────────────────────────
@@ -67,12 +57,12 @@ export function useData() {
 
 // ── Provider ────────────────────────────────────────────────────────────
 export function DataProvider({ children }) {
-  const [fleet,       setFleet]       = useState(INITIAL_FLEET);
-  const [threats,     setThreats]     = useState(THREATS);
-  const [predictions, setPredictions] = useState(PREDICTIONS);
-  const [forecast,    setForecast]    = useState(FORECAST_24H);
-  const [modelStats,  setModelStats]  = useState(MODEL_STATS);
-  const [landRisk,    setLandRisk]    = useState(LAND_RISK);
+  const [fleet,       setFleet]       = useState([]);
+  const [threats,     setThreats]     = useState([]);
+  const [predictions, setPredictions] = useState([]);
+  const [forecast,    setForecast]    = useState([]);
+  const [modelStats,  setModelStats]  = useState(null);
+  const [landRisk,    setLandRisk]    = useState(EMPTY_FC);
   const [routes,      setRoutes]      = useState(EMPTY_FC);
   const [collisions,  setCollisions]  = useState(null);
   const [lastUpdated, setLastUpdated] = useState(new Date());
@@ -98,7 +88,7 @@ export function DataProvider({ children }) {
     setCollisions(computeCollisions(threats, landRisk));
   }, [threats, landRisk]);
 
-  // ── Helper: try a fetch, silently ignore failures ────────────────────
+  // ── Helper: try a fetch, mark the engine offline on failure ────────────────────
   const replayModeRef = useRef(replayMode);
   replayModeRef.current = replayMode;
 
@@ -110,7 +100,7 @@ export function DataProvider({ children }) {
       setIsLive(true);
       setLastUpdated(new Date());
     } catch {
-      // Keep existing state (mock data or last live data)
+      setIsLive(false); // keep the last values the engine sent
     }
   }
 
@@ -124,7 +114,6 @@ export function DataProvider({ children }) {
     tryFetch(api.getForecast,   setForecast);
     tryFetch(api.getModelStats, setModelStats);
     tryFetch(api.getLandRisk,   setLandRisk);
-    tryFetch(api.getCollisions, setCollisions);
 
     // Fleet: every 15 s
     const fleetTimer = setInterval(
@@ -145,10 +134,9 @@ export function DataProvider({ children }) {
       tryFetch(api.getModelStats, setModelStats);
     }, 60_000);
 
-    // Land risk + Collisions: every 5 minutes
+    // Land risk: every 5 minutes
     const mapTimer = setInterval(() => {
       tryFetch(api.getLandRisk,   setLandRisk);
-      tryFetch(api.getCollisions, setCollisions);
     }, 5 * 60_000);
 
     return () => {

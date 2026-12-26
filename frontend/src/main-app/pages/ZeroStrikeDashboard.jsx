@@ -609,9 +609,6 @@ function ThreatInfoPanel({ feature, onClose, onAnalyze }) {
 /* ══════════════════════════════════════════════════════════════════════ */
 export default function ZeroStrikeDashboard() {
   /* ── Data context (for replay + map layers) ── */
-  let dataCtx = null;
-  try { dataCtx = useData(); } catch { /* outside DataProvider — no replay */ }
-
   const {
     replayMode = false, replayLoading = false, replayData = null,
     replayIndex = 0, replayPlaying = false, replaySpeed = 1,
@@ -621,7 +618,8 @@ export default function ZeroStrikeDashboard() {
     landRisk: ctxLandRisk = null,
     routes: ctxRoutes = null,
     collisions: ctxCollisions = null,
-  } = dataCtx || {};
+    isLive = false,
+  } = useData();
 
   /* ── Map state ── */
   const [viewState, setViewState]         = useState(INIT_VIEW);
@@ -982,6 +980,9 @@ export default function ZeroStrikeDashboard() {
     [stormCells, ctxLandRisk],
   );
   const depotGeoJSON = buildDepotGeoJSON();
+
+  const statusLabel = replayMode ? 'REPLAY' : isLive ? 'ONLINE' : 'ENGINE OFFLINE';
+  const statusColor = replayMode ? '#f97316' : isLive ? '#22c55e' : '#ef4444';
 
   const radarTileUrl = radarFrame?.tileUrl || null;
   const radarTimestamp = radarFrame?.time ? new Date(radarFrame.time * 1000) : null;
@@ -1397,8 +1398,8 @@ export default function ZeroStrikeDashboard() {
               </div>
             )}
             <div style={{ display: 'flex', alignItems: 'center', gap: 5 }}>
-              <div style={{ width: 6, height: 6, background: replayMode ? '#f97316' : '#22c55e', animation: 'zs-pulse 1.4s ease-in-out infinite' }} />
-              <span style={{ fontSize: 9, color: replayMode ? '#f97316' : '#22c55e', letterSpacing: '0.12em' }}>{replayMode ? 'REPLAY' : 'ONLINE'}</span>
+              <div style={{ width: 6, height: 6, background: statusColor, animation: 'zs-pulse 1.4s ease-in-out infinite' }} />
+              <span style={{ fontSize: 9, color: statusColor, letterSpacing: '0.12em' }}>{statusLabel}</span>
             </div>
           </div>
         </header>
@@ -1638,7 +1639,7 @@ export default function ZeroStrikeDashboard() {
                 <div>
                   <div style={{ fontSize: 10, fontWeight: 700, letterSpacing: '0.14em', textTransform: 'uppercase', color: '#fff' }}>ZeroStrike Agent</div>
                   <div style={{ fontSize: 8, letterSpacing: '0.1em', marginTop: 1, color: isProcessing ? 'rgba(96,165,250,0.7)' : 'rgba(200,205,214,0.35)', transition: 'color 0.3s' }}>
-                    {isProcessing ? 'THINKING...' : 'STANDBY · claude-sonnet-4-6'}
+                    {isProcessing ? 'THINKING...' : 'STANDBY'}
                   </div>
                 </div>
                 <span className={`zs-badge ${isProcessing ? 'zs-badge-thinking' : 'zs-badge-live'}`} style={{ marginLeft: 'auto' }}>

@@ -44,10 +44,12 @@ const App = () => {
         <Routes>
           <Route path="/" element={<Landing />} />
           <Route path="/case-study" element={<Index />} />
-          <Route path="/dashboard" element={<ZeroStrikeDashboard />} />
-          <Route element={<DataProvider><CommandShell /></DataProvider>}>
-            <Route path="/fleet"       element={<Fleet />} />
-            <Route path="/predictions" element={<Predictions />} />
+          <Route element={<DataProvider><Outlet /></DataProvider>}>
+            <Route path="/dashboard" element={<ZeroStrikeDashboard />} />
+            <Route element={<CommandShell />}>
+              <Route path="/fleet"       element={<Fleet />} />
+              <Route path="/predictions" element={<Predictions />} />
+            </Route>
           </Route>
         </Routes>
       </BrowserRouter>

@@ -1,7 +1,7 @@
 // ── ZeroStrike API Service Layer ──────────────────────────────────────
 // Connects to the FastAPI engine via Vite dev proxy (/api → localhost:8000).
 // Each function transforms engine responses into the shapes the frontend expects.
-// If any fetch fails, callers in DataContext silently fall back to mock data.
+// If a fetch fails, DataContext keeps the last values and marks the engine offline.
 
 const BASE_URL = import.meta.env.VITE_API_URL ?? '';
 
@@ -171,7 +171,7 @@ function transformFleet(routesGeojson) {
   }
 
   return DEPOTS.map((depot, i) => {
-    const droneId = `drone-${i}`;
+    const droneId = `drone-${i + 1}`; // engine numbers drones from 1, in depot order
     const id = `ZS-0${i + 1}`;
     const route = routeMap.get(droneId);
 
@@ -287,10 +287,6 @@ export const getModelStats = () => apiFetch('/api/model-stats');
 
 // ── Land Risk Map Layer ──────────────────────────────────────────────
 export const getLandRisk = () => apiFetch('/api/land-risk');
-
-// ── Collision Zones Map Layer ────────────────────────────────────────
-// Collisions are computed client-side in DataContext; this is a no-op stub
-export const getCollisions = () => apiFetch('/api/map/collisions');
 
 // ── Simulation (for replay mode) ────────────────────────────────────
 export function getSimulation(bbox, startTime, endTime) {
