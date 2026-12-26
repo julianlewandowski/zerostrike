@@ -10,7 +10,7 @@ import pandas as pd
 from pathlib import Path
 from xgboost import XGBClassifier
 
-MODEL_PATH = "model/zerostrike_xgb.json"
+MODEL_PATH = str(Path(__file__).resolve().parent / "zerostrike_xgb.json")
 
 # Physical ignition features ONLY.
 # Population/infrastructure are consequence-layer signals applied

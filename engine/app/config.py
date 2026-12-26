@@ -9,11 +9,15 @@ DEFAULT_BBOX = (-124.5, 36.0, -118.0, 39.5)
 DEFAULT_START = "2020-08-15T00:00:00Z"
 DEFAULT_END = "2020-08-19T23:00:00Z"
 
+# Moment shown when no time is given: the first big wave of the siege, 11:00 on
+# August 16 in California
+DEFAULT_TIME = "2020-08-16T18:00:00Z"
+
 STORM_CELLS_PARQUET = Path(__file__).resolve().parent.parent / "data" / "lightning" / "storm_cells_aug2020.parquet"
 
 
 def _ml_mode_default() -> bool:
-    return os.environ.get("ZEROSTRIKE_ML_MODE", "").lower() in ("1", "true")
+    return os.environ.get("ZEROSTRIKE_ML_MODE", "1").lower() in ("1", "true")
 
 
 def _real_storms_default() -> bool:

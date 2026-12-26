@@ -90,11 +90,14 @@ def detect_collisions(
                     continue
                 if severity[r][c] < threshold:
                     continue
-                for p_lat, p_lon, radius, dry_prob in projected:
-                    if haversine_km(lat, lon, p_lat, p_lon) <= radius:
-                        earliest[r][c] = hour
-                        storm_weight[r][c] = dry_prob
-                        break
+                hits = [
+                    dry_prob
+                    for p_lat, p_lon, radius, dry_prob in projected
+                    if haversine_km(lat, lon, p_lat, p_lon) <= radius
+                ]
+                if hits:
+                    earliest[r][c] = hour
+                    storm_weight[r][c] = max(hits)
 
     features = []
     for r, lat in enumerate(grid.lats):
