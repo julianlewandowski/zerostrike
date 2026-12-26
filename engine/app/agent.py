@@ -403,8 +403,9 @@ async def _stream_claude(
     system_prompt = SYSTEM_PROMPT_TEMPLATE.format(context=context)
 
     async with client.messages.stream(
-        model="claude-sonnet-4-5-20250929",
-        max_tokens=2048,
+        model="claude-sonnet-5-6",
+        max_tokens=8000,  # includes thinking, which this model always does
+        output_config={"effort": "low"},  # replies are a few short lines
         system=system_prompt,
         messages=[{"role": "user", "content": message}],
     ) as stream:
