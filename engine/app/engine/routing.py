@@ -42,7 +42,7 @@ def _select_top_threats(threats: Dict, top_n: int) -> List[Dict]:
     return features[:top_n]
 
 
-def _prepare_drones(drone_count: int, depots: List[Depot]) -> List[Tuple[str, Depot]]:
+def prepare_drones(drone_count: int, depots: List[Depot]) -> List[Tuple[str, Depot]]:
     drones = []
     if not depots:
         return drones
@@ -87,7 +87,7 @@ def plan_routes(
     depots: Optional[List[Depot]] = None,
 ) -> Dict:
     depots = depots or DEFAULT_DEPOTS
-    drones = _prepare_drones(drone_count, depots)
+    drones = prepare_drones(drone_count, depots)
 
     if not drones:
         return {"type": "FeatureCollection", "features": []}

@@ -25,6 +25,7 @@ class StormCell(BaseModel):
     radius_km: float
     speed_kmh: float
     bearing_deg: float
+    cape_max: Optional[float] = None  # J/kg; only known for observed cells
 
 
 class GridMeta(BaseModel):

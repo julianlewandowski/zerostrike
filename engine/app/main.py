@@ -357,31 +357,24 @@ def get_storms(
         cells = get_real_storm_cells(bbox, when)
     except FileNotFoundError:
         cells = []
+    if not cells:
+        return []
 
-    # Attempt to load dry lightning probabilities from pipeline
-    dry_probs = {}
-    try:
-        _, _, _, _, _, _, dl_probs = compute_layers(bbox, when, "hybrid", config)
-        if isinstance(dl_probs, dict):
-            dry_probs = dl_probs
-    except Exception:
-        pass
+    *_, dry_probs = compute_layers(bbox, when, "hybrid", config)
 
-    result = []
-    for cell in cells:
-        prob = dry_probs.get(cell.id, round(0.3 + hash(cell.id) % 50 / 100, 2))
-        result.append({
+    return [
+        {
             "cell_id": cell.id,
             "center_lat": cell.center_lat,
             "center_lon": cell.center_lon,
             "radius_km": cell.radius_km,
             "speed_kmh": cell.speed_kmh,
             "bearing_deg": cell.bearing_deg,
-            "cape_max": 800 + hash(cell.id) % 2200,
-            "dry_lightning_probability": min(1.0, max(0.0, prob)),
-        })
-
-    return result
+            "cape_max": cell.cape_max,
+            "dry_lightning_probability": dry_probs[cell.id],
+        }
+        for cell in cells
+    ]
 
 
 # ── Model evaluation stats ──────────────────────────────────────────

@@ -23,14 +23,15 @@ def _classify_storm_cells_dry_lightning(
     storm_cells: List[StormCell],
     cape: List[List[float]],
     dpd: List[List[float]],
-    cbh: List[List[float]],
+    cbh_km: List[List[float]],
     rh: List[List[float]],
     precip_eff: List[List[float]],
     grid: Grid,
 ) -> Dict[str, float]:
     """
     Classify each storm cell for dry lightning probability using atmospheric
-    data from the nearest grid point to the cell center.
+    data from the nearest grid point to the cell center. Providers give cloud
+    base height in km; the classifier expects metres.
 
     Returns a dict mapping cell.id -> dry_lightning_probability.
     """
@@ -50,7 +51,7 @@ def _classify_storm_cells_dry_lightning(
         result = classify_dry_lightning(
             cape=cape[best_r][best_c],
             dewpoint_depression=dpd[best_r][best_c],
-            cloud_base_height_m=cbh[best_r][best_c],
+            cloud_base_height_m=cbh_km[best_r][best_c] * 1000.0,
             low_level_rh=rh[best_r][best_c],
             precip_efficiency=precip_eff[best_r][best_c],
         )

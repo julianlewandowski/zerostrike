@@ -110,6 +110,7 @@ def get_real_storm_cells(
             radius_km=float(row["radius_km"]),
             speed_kmh=float(speed),
             bearing_deg=float(bearing),
+            cape_max=float(row["cape_max"]),
         ))
 
     return cells

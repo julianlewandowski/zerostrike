@@ -3,11 +3,12 @@ ZeroStrike AI Agent — single-file proof of concept.
 
 Takes a user message (or system trigger) + dashboard context,
 sends it to Claude, streams the response as SSE events.
-Falls back to pre-seeded responses when Claude is unavailable.
+Falls back to scripted replies, labelled as such, when Claude is unavailable.
 """
 
 import asyncio
 import json
+import logging
 import os
 import random
 from datetime import datetime, timezone
@@ -15,9 +16,11 @@ from typing import AsyncGenerator
 
 from app.config import AppConfig, DEFAULT_BBOX, DEFAULT_START
 from app.engine.pipeline import compute_threats
-from app.engine.routing import plan_routes, DEFAULT_DEPOTS
+from app.engine.routing import plan_routes, prepare_drones, DEFAULT_DEPOTS
 from app.models import BBox
 from app.utils.time import parse_time
+
+logger = logging.getLogger(__name__)
 
 # ── California landmarks (reused from main.py) ───────────────────────
 _LANDMARKS = [
@@ -134,8 +137,7 @@ def build_context(map_focus: dict | None = None, config: AppConfig | None = None
     # Fleet status from depots + routes
     assigned_drones = {r["drone"] for r in route_summary}
     fleet_lines = []
-    for i, depot in enumerate(DEFAULT_DEPOTS):
-        drone_id = f"DRONE-{i}"
+    for drone_id, depot in prepare_drones(config.routing_drone_count, DEFAULT_DEPOTS):
         status = "DEPLOYED" if drone_id in assigned_drones else "STANDBY"
         fleet_lines.append(f"  {drone_id} @ {depot.name} — {status}")
 
@@ -363,7 +365,8 @@ async def run_agent(
     """
     Stream agent response as dicts: {"type": "thinking", "content": "..."}
     Final event: {"type": "done"}
-    Falls back to pre-seeded responses if Claude API unavailable.
+    Falls back to scripted replies if the Claude API is unavailable. Their
+    numbers are invented, so the first line always says they are scripted.
     """
     api_key = os.environ.get("ANTHROPIC_API_KEY", "")
 
@@ -373,13 +376,19 @@ async def run_agent(
                 yield event
             return
         except Exception:
-            pass  # Fall through to fallback
+            logger.exception("Claude request failed; sending a scripted reply")
+            reason = "Claude request failed"
+    else:
+        reason = "no ANTHROPIC_API_KEY set"
 
-    # Fallback: stream pre-seeded lines with simulated delay
+    yield {
+        "type": "thinking",
+        "content": f"[STATUS] SCRIPTED REPLY ({reason}). Figures below are examples, not engine output.\n",
+    }
     lines = _match_fallback(message, trigger, data)
     for line in lines:
         await asyncio.sleep(random.uniform(0.3, 0.8))
-        yield {"type": "thinking", "content": line}
+        yield {"type": "thinking", "content": line + "\n"}
 
     yield {"type": "done"}
 
