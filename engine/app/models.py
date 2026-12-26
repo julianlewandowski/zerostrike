@@ -59,7 +59,6 @@ class AgentChatRequest(BaseModel):
 
 class AgentTriggerRequest(BaseModel):
     trigger: Literal[
-        "periodic_scan", "new_critical_threat", "metric_change", "zone_focus",
-        "zone_analysis", "replay_start", "replay_update",
+        "periodic_scan", "zone_focus", "zone_analysis", "replay_start", "replay_update",
     ]
     data: dict = Field(default_factory=dict)

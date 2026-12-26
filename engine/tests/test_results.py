@@ -170,6 +170,13 @@ def test_replay_sends_each_drone_to_one_threat_in_range(simulation):
             seen.add(key)
 
 
+def test_drones_go_to_urgent_threats_before_low_ones():
+    priority = {t["properties"]["cell_id"]: t["properties"]["response_priority"] for t in threats_at(SIEGE)}
+    routes = client.get("/routes", params={"time": SIEGE.isoformat()}).json()["features"]
+    assert routes
+    assert all(priority[r["properties"]["target_cell_id"]] == "critical" for r in routes)
+
+
 # ── Defaults ─────────────────────────────────────────────────────────
 
 def test_defaults_are_the_trained_model_at_the_siege():

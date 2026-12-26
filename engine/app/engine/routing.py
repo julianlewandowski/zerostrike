@@ -38,7 +38,11 @@ def _polygon_centroid(coords: List[List[float]]) -> Tuple[float, float]:
 
 
 def _select_top_threats(threats: Dict, top_n: int) -> List[Dict]:
-    features = threats.get("features", [])
+    # Highest score first, but low-priority threats only when nothing better is left
+    features = sorted(
+        threats.get("features", []),
+        key=lambda f: f.get("properties", {}).get("response_priority") == "low",
+    )
     return features[:top_n]
 
 

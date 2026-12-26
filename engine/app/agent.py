@@ -161,13 +161,6 @@ MAP FOCUS
 def trigger_to_message(trigger: str, data: dict) -> str:
     if trigger == "periodic_scan":
         return "Perform a routine scan of the current threat landscape."
-    elif trigger == "new_critical_threat":
-        details = data.get("details", "unknown zone")
-        return f"A new critical threat zone has appeared: {details}. Assess and recommend."
-    elif trigger == "metric_change":
-        old = data.get("old", "?")
-        new = data.get("new", "?")
-        return f"Threat count has changed from {old} to {new}. Analyze the shift."
     elif trigger == "zone_focus":
         lat = data.get("lat", 37.8)
         lon = data.get("lon", -121.5)
