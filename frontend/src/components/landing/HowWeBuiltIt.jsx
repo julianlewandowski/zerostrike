@@ -7,7 +7,7 @@ const cards = [
     title: 'XGBoost fire ignition model',
     accent: 'cyan',
     tags: ['XGBoost', 'ERA5', 'NDVI', 'CAPE'],
-    body: 'Trained on 28,000 real fire ignitions from the 2020 California Lightning Complex, correlated with ERA5 atmospheric reanalysis data. The model predicts ignition probability from atmospheric conditions — CAPE, dewpoint depression, cloud base height, relative humidity — plus terrain slope and vegetation dryness (NDVI). Validated at 78% precision on held-out data. When retrained with real ERA5 weather features, the fire-weather signal nearly doubled in importance, confirming the model learns real physics.',
+    body: 'Trained on NASA satellite fire detections across Northern California in August 2020, matched with ERA5 weather reanalysis for the same hours. The model estimates ignition probability from weather (CAPE, dewpoint depression, cloud base height, relative humidity, wind) plus terrain slope, vegetation dryness and fuel type. In cross-validation it scores 0.78 AUC-PR and 0.96 AUC-ROC. The terrain layers are approximations, and we have not yet tested it on another fire season.',
   },
   {
     id: '02',
