@@ -1,23 +1,20 @@
 import { NavLink } from 'react-router-dom';
 import StatusIndicator from '../hud/StatusIndicator';
-import SystemClock from '../hud/SystemClock';
 import { useData } from '../../context/DataContext';
+import { formatDataTime } from '../../utils';
 
 export default function TopNav() {
-  const { fleet, threats } = useData();
+  const { fleet, threats, isLive, replayMode, dataTime } = useData();
 
-  const deployedCount = fleet.filter((d) => d.status === 'deployed').length;
-  const activeThreats = threats.filter(
-    (t) => t.level === 'critical' || t.level === 'warning',
-  ).length;
-  const alertCount    = threats.filter((t) => t.level === 'critical').length;
+  const assignedCount = fleet.filter((d) => d.status === 'assigned').length;
+  const alertCount = threats.filter((t) => t.level === 'critical').length;
 
   return (
     <header className="top-nav">
       {/* Logo */}
       <div className="top-nav-logo">
         <div className="top-nav-wordmark">ZEROSTRIKE</div>
-        <div className="top-nav-subtitle">Wildfire Tactical Command // v1.0.0</div>
+        <div className="top-nav-subtitle">Historical replay</div>
       </div>
 
       <div className="top-nav-divider" />
@@ -34,35 +31,27 @@ export default function TopNav() {
       {/* System status pills */}
       <div className="top-nav-status-group">
         <div className="top-nav-status-item">
-          <StatusIndicator status="online" />
-          <span className="top-nav-status-pair"><span>SYS</span> <span className="top-nav-status-value">NOMINAL</span></span>
+          <StatusIndicator status={isLive ? 'online' : 'critical'} />
+          <span className="top-nav-status-pair"><span>ENGINE</span> <span className="top-nav-status-value">{isLive ? 'ONLINE' : 'OFFLINE'}</span></span>
         </div>
         <div className="top-nav-status-item">
           <StatusIndicator status="online" />
           <span className="top-nav-status-pair">
             <span>DRONES</span>
-            <span className="top-nav-status-value">{deployedCount} / {fleet.length}</span>
+            <span className="top-nav-status-value">{assignedCount} / {fleet.length}</span>
           </span>
         </div>
         <div className="top-nav-status-item">
-          <StatusIndicator status={activeThreats > 0 ? 'warning' : 'online'} />
+          <StatusIndicator status={threats.length > 0 ? 'warning' : 'online'} />
           <span className="top-nav-status-pair">
             <span>THREATS</span>
             <span
               className="top-nav-status-value"
-              style={{ color: activeThreats > 0 ? 'var(--orange)' : undefined }}
+              style={{ color: threats.length > 0 ? 'var(--orange)' : undefined }}
             >
-              {activeThreats} ACTIVE
+              {threats.length} ACTIVE
             </span>
           </span>
-        </div>
-        <div className="top-nav-status-item">
-          <StatusIndicator status="online" />
-          <span className="top-nav-status-pair"><span>COVERAGE</span> <span className="top-nav-status-value">94.2%</span></span>
-        </div>
-        <div className="top-nav-status-item">
-          <StatusIndicator status="online" />
-          <span className="top-nav-status-pair"><span>PRED MODEL</span> <span className="top-nav-status-value">ONLINE</span></span>
         </div>
       </div>
 
@@ -70,10 +59,13 @@ export default function TopNav() {
       <div className="top-nav-right">
         <div className="alert-badge">
           <StatusIndicator status={alertCount > 0 ? 'warning' : 'online'} />
-          {alertCount > 0 ? `${alertCount} ALERT${alertCount > 1 ? 'S' : ''}` : 'NO ALERTS'}
+          {alertCount} CRITICAL
         </div>
         <div className="top-nav-divider" />
-        <SystemClock />
+        <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'flex-end', gap: 2 }}>
+          <div className="system-clock">{formatDataTime(dataTime)}</div>
+          <div className="system-date">{replayMode ? 'REPLAY' : 'HISTORICAL DATA'}</div>
+        </div>
       </div>
     </header>
   );

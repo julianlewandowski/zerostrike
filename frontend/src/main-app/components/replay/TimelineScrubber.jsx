@@ -26,7 +26,7 @@ export default function TimelineScrubber({
   const current = timestamps[currentIndex] || '';
   const displayTime = current
     ? new Date(current).toLocaleString('en-US', {
-        month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit', hour12: false,
+        month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit', hour12: false, timeZone: 'UTC',
       })
     : '—';
 
@@ -36,7 +36,7 @@ export default function TimelineScrubber({
     let lastDay = '';
     for (let i = 0; i < total; i++) {
       const d = new Date(timestamps[i]);
-      const day = d.toLocaleDateString('en-US', { month: 'short', day: 'numeric' });
+      const day = d.toLocaleDateString('en-US', { month: 'short', day: 'numeric', timeZone: 'UTC' });
       if (day !== lastDay) {
         dayLabels.push({ label: day, pct: (i / (total - 1)) * 100 });
         lastDay = day;

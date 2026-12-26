@@ -174,11 +174,6 @@
   padding: 10px 12px;
   min-width: 0;
 }
-.zs-col-sep {
-  width: 1px;
-  background: rgba(249, 115, 22, 0.1);
-  margin: 8px 0;
-}
 .zs-drone-col {
   width: 240px;
   flex-shrink: 0;
@@ -224,48 +219,6 @@
 }
 
 /* ── Toolbar buttons ─────────────────────────────────────────────────  */
-.zs-toolbar {
-  position: absolute;
-  top: 50%;
-  left: 10px;
-  transform: translateY(-50%);
-  z-index: 20;
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-  background: rgba(5, 5, 5, 0.65);
-  backdrop-filter: blur(12px);
-  -webkit-backdrop-filter: blur(12px);
-  border: 1px solid rgba(249, 115, 22, 0.18);
-  padding: 4px;
-}
-.zs-tb-btn {
-  width: 34px;
-  height: 34px;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  color: rgba(200, 205, 214, 0.4);
-  border: 1px solid transparent;
-  transition: all 0.15s;
-  background: transparent;
-}
-.zs-tb-btn:hover {
-  color: #f97316;
-  border-color: rgba(249, 115, 22, 0.35);
-  background: rgba(249, 115, 22, 0.08);
-}
-.zs-tb-btn.zs-active {
-  color: #f97316;
-  border-color: rgba(249, 115, 22, 0.5);
-  background: rgba(249, 115, 22, 0.14);
-}
-.zs-tb-sep {
-  height: 1px;
-  background: rgba(249, 115, 22, 0.12);
-  margin: 2px 4px;
-}
-
 /* ── Map corner labels ──────────────────────────────────────────────── */
 .zs-map-label {
   position: absolute;
@@ -284,7 +237,6 @@
   text-transform: uppercase;
   color: rgba(200, 205, 214, 0.6);
 }
-.zs-map-label-top    { top: 10px; left: 58px; }
 .zs-map-label-bottom { bottom: 10px; right: 10px; display: flex; gap: 2px; }
 .zs-map-coord {
   background: rgba(5, 5, 5, 0.6);
@@ -427,17 +379,6 @@
   border: 1px solid rgba(34, 197, 94, 0.35);
   color: #22c55e;
 }
-.zs-badge-rec {
-  background: rgba(239, 68, 68, 0.18);
-  border: 1px solid rgba(239, 68, 68, 0.4);
-  color: #ef4444;
-}
-.zs-badge-empty {
-  background: rgba(255,255,255,0.06);
-  border: 1px solid rgba(255,255,255,0.18);
-  color: rgba(255,255,255,0.55);
-}
-
 /* ── Drone rotation (top-right panel) ────────────────────────────────── */
 @keyframes zs-drone-rotate {
   from { transform: rotateY(0deg); }
@@ -455,27 +396,11 @@
   0%, 100% { opacity: 1; }
   50%       { opacity: 0.25; }
 }
-.zs-pulse { animation: zs-pulse 1.5s ease-in-out infinite; }
-
 /* ── Scanline on CCTV feed ──────────────────────────────────────────── */
 @keyframes zs-scanline {
   0%   { transform: translateY(-100%); }
   100% { transform: translateY(500%); }
 }
-.zs-cctv {
-  position: relative;
-  overflow: hidden;
-}
-.zs-cctv::after {
-  content: '';
-  position: absolute;
-  left: 0; right: 0;
-  height: 1px;
-  background: linear-gradient(90deg, transparent, rgba(249, 115, 22, 0.25), transparent);
-  animation: zs-scanline 4s linear infinite;
-  pointer-events: none;
-}
-
 /* ── Footer ─────────────────────────────────────────────────────────── */
 .zs-footer {
   height: 28px;
@@ -642,8 +567,8 @@
 /* ── Threat info panel ─────────────────────────────────────────────── */
 .zs-info-panel {
   position: absolute;
-  bottom: 60px;
-  left: 58px;
+  bottom: 120px;
+  left: 10px;
   z-index: 25;
   width: 280px;
   background: rgba(5, 5, 5, 0.92);

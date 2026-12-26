@@ -1,66 +1,33 @@
 import { useMemo } from 'react';
 import { useData } from '../../context/DataContext';
-
-const STATIC_ITEMS = [
-  { code: 'SENS-102', level: '',     text: 'SENSOR GRID UPDATED — 142 ACTIVE NODES // COVERAGE NOMINAL' },
-  { code: 'SEED-013', level: '',     text: 'CLOUD-SEEDING PAYLOAD CHECK COMPLETE — 94%' },
-  { code: 'LINK-001', level: '',     text: 'SATELLITE UPLINK CONFIRMED — DATA SYNCED' },
-];
+import { formatDataTime } from '../../utils';
 
 export default function TickerBar() {
-  let data = null;
-  try { data = useData(); } catch { /* outside DataProvider */ }
+  const { threats, fleet, replayMode, isLive, dataTime } = useData();
 
   const items = useMemo(() => {
-    const live = [];
+    if (!isLive) return [{ code: 'ENGINE', level: 'warn', text: 'ENGINE OFFLINE — START IT TO LOAD DATA' }];
 
-    if (data?.threats?.length) {
-      for (const t of data.threats.slice(0, 3)) {
-        if (t.level === 'critical') {
-          live.push({
-            code: t.id,
-            level: 'crit',
-            text: `COLLISION DETECTED — ${t.id} // PROBABILITY ${t.probability}% // DISPATCH RECOMMENDED`,
-          });
-        } else if (t.level === 'warning') {
-          live.push({
-            code: t.id,
-            level: 'warn',
-            text: `THREAT ZONE ${t.id} — ETA ${t.etaMin} MIN // MONITORING`,
-          });
-        }
-      }
-    }
-
-    if (data?.fleet?.length) {
-      for (const d of data.fleet) {
-        if (d.status === 'deployed' && d.mission !== 'STANDBY') {
-          live.push({
-            code: d.id,
-            level: '',
-            text: `${d.id} DEPLOYED — ${d.mission} // HEADING ${d.heading}`,
-          });
-        }
-        if (d.status === 'warning') {
-          live.push({
-            code: d.id,
-            level: 'warn',
-            text: `${d.id} BATTERY CRITICAL ${d.battery}% — AUTO RTB PROTOCOL`,
-          });
-        }
-      }
-    }
-
-    if (data?.replayMode) {
-      live.push({
-        code: 'REPLAY',
-        level: 'warn',
-        text: 'HISTORICAL REPLAY — AUG 15-19, 2020 CALIFORNIA LIGHTNING COMPLEX',
+    const list = [{
+      code: replayMode ? 'REPLAY' : 'DATA',
+      level: replayMode ? 'warn' : '',
+      text: `HISTORICAL DATA — ${formatDataTime(dataTime)} // CALIFORNIA LIGHTNING SIEGE`,
+    }];
+    for (const t of threats.slice(0, 3)) {
+      if (t.level === 'watch') continue;
+      list.push({
+        code: t.id,
+        level: t.level === 'critical' ? 'crit' : 'warn',
+        text: `${t.priority.toUpperCase()} THREAT NEAR ${t.zone.toUpperCase()} — SEVERITY ${t.severity}% // STORM IN ${t.etaMin / 60}H`,
       });
     }
-
-    return live.length > 0 ? [...live, ...STATIC_ITEMS] : STATIC_ITEMS;
-  }, [data?.threats, data?.fleet, data?.replayMode]);
+    for (const d of fleet) {
+      if (d.status !== 'assigned') continue;
+      list.push({ code: d.id, level: '', text: `ASSIGNED TO ${d.target} — ${d.distanceKm} KM ${d.heading} // ETA ${d.etaMin} MIN` });
+    }
+    if (threats.length === 0) list.push({ code: 'SCAN', level: '', text: 'NO ACTIVE THREATS AT THIS TIME' });
+    return list;
+  }, [threats, fleet, replayMode, isLive, dataTime]);
 
   // Duplicate for seamless loop
   const display = [...items, ...items];

@@ -4,6 +4,7 @@ import StatusIndicator from '../components/hud/StatusIndicator';
 import PredictionTable from '../components/predictions/PredictionTable';
 import ForecastPanel from '../components/predictions/ForecastPanel';
 import { useData } from '../context/DataContext';
+import { formatDataTime } from '../utils';
 
 const RISK_FILTERS = [
   { key: 'all',      label: 'ALL' },
@@ -14,17 +15,16 @@ const RISK_FILTERS = [
 ];
 
 const STATUS_FILTERS = [
-  { key: 'all',         label: 'ALL' },
-  { key: 'active',      label: 'ACTIVE' },
-  { key: 'dispatching', label: 'DISPATCHING', cls: 'green' },
-  { key: 'neutralized', label: 'NEUTRALIZED' },
+  { key: 'all',      label: 'ALL' },
+  { key: 'active',   label: 'ACTIVE' },
+  { key: 'assigned', label: 'DRONE ASSIGNED', cls: 'green' },
 ];
 
 export default function Predictions() {
-  const { predictions } = useData();
+  const { threats, isLive, dataTime } = useData();
   const [riskFilter,   setRiskFilter]   = useState('all');
   const [statusFilter, setStatusFilter] = useState('all');
-  const [sortKey,      setSortKey]      = useState('prob');
+  const [sortKey,      setSortKey]      = useState('severity');
   const [sortDir,      setSortDir]      = useState('desc');
 
   const handleSort = (key) => {
@@ -33,51 +33,46 @@ export default function Predictions() {
   };
 
   const filtered = useMemo(() => {
-    return predictions
-      .filter((p) => riskFilter === 'all'   || p.risk   === riskFilter)
+    return threats
+      .filter((p) => riskFilter === 'all'   || p.priority === riskFilter)
       .filter((p) => statusFilter === 'all' || p.status === statusFilter)
       .sort((a, b) => {
         const mult = sortDir === 'asc' ? 1 : -1;
         return mult * (a[sortKey] < b[sortKey] ? -1 : a[sortKey] > b[sortKey] ? 1 : 0);
       });
-  }, [predictions, riskFilter, statusFilter, sortKey, sortDir]);
+  }, [threats, riskFilter, statusFilter, sortKey, sortDir]);
 
   // Aggregate stats
-  const critical    = predictions.filter((p) => p.risk === 'critical' && p.status !== 'neutralized').length;
-  const dispatching = predictions.filter((p) => p.status === 'dispatching').length;
-  const neutralized = predictions.filter((p) => p.status === 'neutralized').length;
-  const dispatchRec = predictions.filter((p) => p.recommendation === 'DISPATCH' && p.status === 'active').length;
+  const critical = threats.filter((p) => p.priority === 'critical').length;
+  const high     = threats.filter((p) => p.priority === 'high').length;
+  const assigned = threats.filter((p) => p.status === 'assigned').length;
 
   return (
     <div className="predictions-page">
       {/* Header */}
       <div className="predictions-header">
         <div className="pred-title">
-          <StatusIndicator status="online" />
+          <StatusIndicator status={isLive ? 'online' : 'offline'} />
           Prediction Feed
-          <span className="pred-live-badge">LIVE</span>
+          <span className="pred-time">{formatDataTime(dataTime)}</span>
         </div>
 
         <div className="pred-stat-group">
           <div className="pred-stat">
-            <span className="pred-stat-value">{predictions.length}</span>
-            <span className="pred-stat-label">Total Events</span>
+            <span className="pred-stat-value">{threats.length}</span>
+            <span className="pred-stat-label">Threats</span>
           </div>
           <div className="pred-stat">
             <span className="pred-stat-value red">{critical}</span>
             <span className="pred-stat-label">Critical</span>
           </div>
           <div className="pred-stat">
-            <span className="pred-stat-value orange">{dispatchRec}</span>
-            <span className="pred-stat-label">Dispatch Rec.</span>
+            <span className="pred-stat-value orange">{high}</span>
+            <span className="pred-stat-label">High</span>
           </div>
           <div className="pred-stat">
-            <span className="pred-stat-value yellow">{dispatching}</span>
-            <span className="pred-stat-label">Dispatching</span>
-          </div>
-          <div className="pred-stat">
-            <span className="pred-stat-value green">{neutralized}</span>
-            <span className="pred-stat-label">Neutralized</span>
+            <span className="pred-stat-value green">{assigned}</span>
+            <span className="pred-stat-label">Drone Assigned</span>
           </div>
         </div>
 

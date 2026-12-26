@@ -3,7 +3,9 @@ import Map, { Source, Layer, Marker } from 'react-map-gl/mapbox';
 import 'mapbox-gl/dist/mapbox-gl.css';
 import '../styles/zerostrike.css';
 import { useData } from '../context/DataContext';
+import { DEPOTS } from '../services/api';
 import { circleRing } from '../data/mapData';
+import { formatDataTime } from '../utils';
 import TimelineScrubber from '../components/replay/TimelineScrubber';
 import SplitCounter from '../components/replay/SplitCounter';
 
@@ -23,7 +25,6 @@ const RADAR_REFRESH_MS = 10 * 60 * 1000;
 
 const TERRAIN_DEM_SOURCE = 'terrain-dem';
 const TERRAIN_EXAGGERATION = 1.1;
-const DRY_LIGHTNING_ALERT = 0.6;
 
 /* ── Demo locations (hardcoded California) ────────────────────────────── */
 const DEMO_LOCATIONS = [
@@ -34,21 +35,11 @@ const DEMO_LOCATIONS = [
   { name: 'Bay Area / Moffett Field',   lat: 37.41, lon: -122.05, zoom: 10 },
 ];
 
-/* ── Depot positions (from api.js / routing.py) ───────────────────────── */
-const DEPOTS = [
-  { name: 'McClellan',   lat: 38.67, lng: -121.40 },
-  { name: 'Moffett',     lat: 37.41, lng: -122.05 },
-  { name: 'Ukiah',       lat: 39.13, lng: -123.20 },
-  { name: 'Fresno',      lat: 36.77, lng: -119.72 },
-  { name: 'Bakersfield', lat: 35.43, lng: -119.05 },
-];
-
 /* ── Tag colors & icons for agent response parsing ────────────────────── */
 const TAG_CONFIG = {
   SCAN:     { color: '#94a3b8', icon: 'radar',          weight: 400 },
   ANALYSIS: { color: '#60a5fa', icon: 'analytics',      weight: 400 },
   DECISION: { color: '#f97316', icon: 'gps_fixed',      weight: 600 },
-  ACTION:   { color: '#22c55e', icon: 'flight_takeoff', weight: 600 },
   ALERT:    { color: '#ef4444', icon: 'warning',        weight: 700 },
   STATUS:   { color: '#64748b', icon: 'info',           weight: 400 },
 };
@@ -259,138 +250,24 @@ function SquareCursor() {
   );
 }
 
-/* ── Live clock ──────────────────────────────────────────────────────── */
-function LiveClock() {
-  const [now, setNow] = useState(() => new Date());
-  useEffect(() => {
-    const id = setInterval(() => setNow(new Date()), 1000);
-    return () => clearInterval(id);
-  }, []);
-  const p = (n) => String(n).padStart(2, '0');
-  return <>{p(now.getHours())}:{p(now.getMinutes())}:{p(now.getSeconds())}</>;
-}
-
-/* ── Live sparkline ──────────────────────────────────────────────────── */
-function LiveSpark({ points, stroke }) {
-  if (!points.length) return <svg width="44" height="14" viewBox="0 0 44 14" style={{ flexShrink: 0 }} />;
-  const w = 44, h = 14, n = points.length;
-  const pts = points.map((y, i) => `${(i / Math.max(1, n - 1)) * w},${h - Math.max(0, Math.min(h, y))}`).join(' ');
-  return (
-    <svg width="44" height="14" viewBox="0 0 44 14" style={{ flexShrink: 0 }}>
-      <polyline points={pts} fill="none" stroke={stroke} strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" opacity="0.95" />
-    </svg>
-  );
-}
-
-/* ── Key Metrics live ────────────────────────────────────────────────── */
-const KEY_METRICS_CONFIG = [
-  { label: 'ACTIVE THREATS',  baseVal: 12,  min: 9,  max: 15,  color: '#ef4444', unit: '',    fixed: false },
-  { label: 'DRONES DEPLOYED', baseVal: 2,   min: 1,  max: 3,   color: '#22c55e', unit: '',    fixed: true  },
-  { label: 'AREA MONITORED',  baseVal: 243, min: 238, max: 248, color: '#f97316', unit: ' ha', fixed: false },
-  { label: 'AVG RESPONSE',    baseVal: 4.2, min: 3.6, max: 4.8, color: '#facc15', unit: ' m',  fixed: false },
-];
-
-function KeyMetricsLive({ deployedOverride }) {
-  const [metrics, setMetrics] = useState(() =>
-    KEY_METRICS_CONFIG.map(({ baseVal }) => ({
-      val: baseVal,
-      points: Array.from({ length: 18 }, (_, j) => 4 + Math.sin(j * 0.5) * 3 + Math.random() * 2),
-    }))
-  );
-  useEffect(() => {
-    const id = setInterval(() => {
-      setMetrics((prev) =>
-        prev.map((m, i) => {
-          const cfg    = KEY_METRICS_CONFIG[i];
-          const lastY  = m.points[m.points.length - 1] ?? 7;
-          const newY   = Math.max(1.5, Math.min(12.5, lastY + (Math.random() - 0.5) * 1.8));
-          const newVal = cfg.fixed ? cfg.baseVal : Math.max(cfg.min, Math.min(cfg.max, m.val + (Math.random() - 0.5) * (cfg.unit === ' m' ? 0.15 : cfg.unit === ' ha' ? 1.2 : 0.4)));
-          return { val: newVal, points: [...m.points.slice(1), newY] };
-        })
-      );
-    }, 1100);
-    return () => clearInterval(id);
-  }, []);
-
-  return (
-    <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
-      {KEY_METRICS_CONFIG.map((cfg, i) => {
-        const m = metrics[i];
-        let val = cfg.fixed ? cfg.baseVal : m.val;
-        if (cfg.label === 'DRONES DEPLOYED' && deployedOverride != null) val = deployedOverride;
-        const displayVal = cfg.unit === ' m' ? val.toFixed(1) : Math.round(val);
-        return (
-          <div key={cfg.label} style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
-            <span style={{ fontSize: 9, color: 'rgba(200,205,214,0.8)', letterSpacing: '0.08em' }}>{cfg.label}</span>
-            <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
-              <span style={{ fontSize: 11, fontWeight: 700, color: cfg.color }}>{displayVal}{cfg.unit}</span>
-              <LiveSpark points={m.points} stroke={cfg.color} />
-            </div>
-          </div>
-        );
-      })}
+/* ── Key metrics ─────────────────────────────────────────────────────── */
+function KeyMetrics({ threats, fleet, storms }) {
+  const assigned = fleet.filter((d) => d.status === 'assigned');
+  const soonest = threats.length ? Math.min(...threats.map((t) => t.etaMin)) / 60 : null;
+  const metrics = [
+    ['STORM CELLS',      storms.length,                                              '#a78bfa'],
+    ['ACTIVE THREATS',   threats.length.toLocaleString(),                            '#f97316'],
+    ['CRITICAL',         threats.filter((t) => t.priority === 'critical').length,    '#ef4444'],
+    ['FIRST STORM IN',   soonest === null ? '—' : `${soonest} h`,                    '#facc15'],
+    ['DRONES ASSIGNED',  `${assigned.length} / ${fleet.length}`,                     '#22c55e'],
+    ['FASTEST DRONE',    assigned.length ? `${Math.min(...assigned.map((d) => d.etaMin))} min` : '—', '#22c55e'],
+  ];
+  return metrics.map(([label, value, color]) => (
+    <div key={label} className="zs-col">
+      <div className="zs-section-label" style={{ color: 'rgba(200,205,214,0.6)', marginBottom: 6 }}>{label}</div>
+      <div style={{ fontSize: 22, fontWeight: 700, color, lineHeight: 1, fontVariantNumeric: 'tabular-nums' }}>{value}</div>
     </div>
-  );
-}
-
-/* ── Live camera feed ────────────────────────────────────────────────── */
-const videoStyle = { display: 'block', width: '100%', height: '100%', objectFit: 'cover' };
-
-function LiveFeedCamera() {
-  const videoLeftRef  = useRef(null);
-  const videoRightRef = useRef(null);
-  const [sources] = useState(() => {
-    const footage = [
-      '/drone%20rotating.MP4',
-    ];
-    if (footage.length <= 1) return [footage[0], footage[0]];
-    const firstIndex = Math.floor(Math.random() * footage.length);
-    let secondIndex = Math.floor(Math.random() * footage.length);
-    if (secondIndex === firstIndex) secondIndex = (firstIndex + 1) % footage.length;
-    return [footage[firstIndex], footage[secondIndex]];
-  });
-
-  useEffect(() => {
-    [videoLeftRef.current, videoRightRef.current].forEach((el) => {
-      if (!el) return;
-      el.playbackRate = 0.9 + Math.random() * 0.2;
-    });
-  }, []);
-
-  const randomizeStart = (el) => {
-    if (!el || !Number.isFinite(el.duration) || el.duration <= 0) return;
-    const maxStart = Math.max(0, el.duration - 2);
-    el.currentTime = Math.random() * maxStart;
-  };
-
-  return (
-    <>
-      <div style={{ position: 'absolute', left: 0, top: 0, bottom: 0, width: '50%', overflow: 'hidden' }}>
-        <video
-          ref={videoLeftRef}
-          src={sources[0]}
-          autoPlay
-          loop
-          playsInline
-          muted
-          onLoadedMetadata={(e) => randomizeStart(e.currentTarget)}
-          style={videoStyle}
-        />
-      </div>
-      <div style={{ position: 'absolute', right: 0, top: 0, bottom: 0, width: '50%', overflow: 'hidden' }}>
-        <video
-          ref={videoRightRef}
-          src={sources[1]}
-          autoPlay
-          loop
-          playsInline
-          muted
-          onLoadedMetadata={(e) => randomizeStart(e.currentTarget)}
-          style={videoStyle}
-        />
-      </div>
-    </>
-  );
+  ));
 }
 
 /* ── Build GeoJSON helpers ───────────────────────────────────────────── */
@@ -444,22 +321,8 @@ function polygonCentroid(ring) {
   return [sumLng / ring.length, sumLat / ring.length];
 }
 
-function pointInPolygon([x, y], ring) {
-  if (!ring?.length) return false;
-  let inside = false;
-  for (let i = 0, j = ring.length - 1; i < ring.length; j = i++) {
-    const xi = ring[i][0], yi = ring[i][1];
-    const xj = ring[j][0], yj = ring[j][1];
-    if ((yi > y) !== (yj > y) && x < ((xj - xi) * (y - yi)) / (yj - yi) + xi) {
-      inside = !inside;
-    }
-  }
-  return inside;
-}
-
 function buildLandRiskHeatGeoJSON(landRisk) {
   if (!landRisk?.features?.length) return { type: 'FeatureCollection', features: [] };
-  const levelWeight = { critical: 0.95, moderate: 0.7, natural_fire_zone: 0.35 };
   return {
     type: 'FeatureCollection',
     features: landRisk.features
@@ -467,60 +330,13 @@ function buildLandRiskHeatGeoJSON(landRisk) {
         const ring = f?.geometry?.coordinates?.[0];
         if (!ring?.length) return null;
         const [lng, lat] = polygonCentroid(ring);
-        const level = f?.properties?.level;
-        const severity = typeof f?.properties?.severity === 'number'
-          ? Math.max(0, Math.min(1, f.properties.severity))
-          : (levelWeight[level] ?? 0.4);
         return {
           type: 'Feature',
-          properties: { weight: severity },
+          properties: { weight: f.properties.severity },
           geometry: { type: 'Point', coordinates: [lng, lat] },
         };
       })
       .filter(Boolean),
-  };
-}
-
-function buildStormCollisionGeoJSON(storms, landRisk) {
-  if (!storms?.length || !landRisk?.features?.length) return { type: 'FeatureCollection', features: [] };
-  const criticals = landRisk.features.filter((f) => f?.properties?.level === 'critical');
-  if (!criticals.length) return { type: 'FeatureCollection', features: [] };
-  const features = storms
-    .filter((s) => (s?.dry_lightning_probability ?? 0) >= DRY_LIGHTNING_ALERT)
-    .filter((s) =>
-      criticals.some((f) => pointInPolygon([s.center_lon, s.center_lat], f.geometry.coordinates[0])),
-    )
-    .map((s) => ({
-      type: 'Feature',
-      properties: {
-        cell_id: s.cell_id,
-        dry_lightning_probability: s.dry_lightning_probability,
-      },
-      geometry: {
-        type: 'Polygon',
-        coordinates: [circleRing([s.center_lon, s.center_lat], s.radius_km * 1.05, 72)],
-      },
-    }));
-  if (features.length > 0) return { type: 'FeatureCollection', features };
-
-  // Demo fallback: highlight the highest-probability storm cell
-  const top = storms
-    .filter((s) => typeof s?.dry_lightning_probability === 'number')
-    .sort((a, b) => b.dry_lightning_probability - a.dry_lightning_probability)[0];
-  if (!top) return { type: 'FeatureCollection', features: [] };
-  return {
-    type: 'FeatureCollection',
-    features: [{
-      type: 'Feature',
-      properties: {
-        cell_id: top.cell_id,
-        dry_lightning_probability: top.dry_lightning_probability,
-      },
-      geometry: {
-        type: 'Polygon',
-        coordinates: [circleRing([top.center_lon, top.center_lat], top.radius_km * 1.05, 72)],
-      },
-    }],
   };
 }
 
@@ -608,18 +424,14 @@ function ThreatInfoPanel({ feature, onClose, onAnalyze }) {
 /*  Main dashboard                                                        */
 /* ══════════════════════════════════════════════════════════════════════ */
 export default function ZeroStrikeDashboard() {
-  /* ── Data context (for replay + map layers) ── */
+  /* ── Engine data ── */
   const {
-    replayMode = false, replayLoading = false, replayData = null,
-    replayIndex = 0, replayPlaying = false, replaySpeed = 1,
-    replayIntercepted = 0,
-    toggleReplay, setReplayIndex, setReplayPlaying, setReplaySpeed,
-    threats: ctxThreats = [],
-    landRisk: ctxLandRisk = null,
-    routes: ctxRoutes = null,
-    collisions: ctxCollisions = null,
-    isLive = false,
+    replayMode, replayLoading, replaySteps, replayStep, replayIndex, replayPlaying, replaySpeed,
+    toggleReplay, toggleReplayPlaying, setReplayIndex, setReplaySpeed,
+    threats, fleet, storms, landRisk, routes, collisions, dataTime, isLive,
   } = useData();
+  const dataTimeRef = useRef(null); // moment on screen, for agent requests
+  dataTimeRef.current = dataTime;
 
   /* ── Map state ── */
   const [viewState, setViewState]         = useState(INIT_VIEW);
@@ -632,20 +444,16 @@ export default function ZeroStrikeDashboard() {
   const mapInstanceRef = useRef(null);
   const rectStart      = useRef(null);
 
-  /* ── Radar overlay state ── */
-  const [radarEnabled, setRadarEnabled] = useState(true);
+  /* ── Radar overlay state: today's weather, so off unless asked for ── */
+  const [radarEnabled, setRadarEnabled] = useState(false);
   const [radarFrame, setRadarFrame] = useState(null); // { tileUrl, time }
   const [radarError, setRadarError] = useState(null);
-
-  /* ── Storm cells state ── */
-  const [stormCells, setStormCells] = useState([]);
 
   /* ── Threat info panel ── */
   const [selectedThreat, setSelectedThreat] = useState(null);
 
   /* ── Drone route animation ── */
   const [droneRoutes, setDroneRoutes]     = useState([]); // { id, from, to, waypoints, progress, lineCoords }
-  const [deployedCount, setDeployedCount] = useState(2);
   const droneAnimRef = useRef(null);
 
   /* ── Agent chat state ── */
@@ -654,7 +462,6 @@ export default function ZeroStrikeDashboard() {
   const [isProcessing, setIsProcessing]   = useState(false);
   const feedRef       = useRef(null);
   const processingRef = useRef(false);
-  const prevThreatCount = useRef(null);
   const mapMoveTimer = useRef(null);
   const initialLoadDone = useRef(false);
 
@@ -668,8 +475,12 @@ export default function ZeroStrikeDashboard() {
   }, [chatMessages]);
 
   /* ── Helper: stream an agent response into the chat feed ── */
-  const streamAgent = useCallback(async (endpoint, body) => {
+  const streamAgent = useCallback(async (endpoint, request) => {
     if (processingRef.current) return;
+    const time = dataTimeRef.current;
+    const body = endpoint === '/agent/chat'
+      ? { ...request, time }
+      : { ...request, data: { timestamp: time, ...request.data } };
     processingRef.current = true;
     setIsProcessing(true);
 
@@ -716,15 +527,14 @@ export default function ZeroStrikeDashboard() {
     setIsProcessing(false);
   }, []);
 
-  /* ── Trigger: periodic scan on page load ── */
+  /* ── Trigger: scan once the engine's data has loaded ── */
+  const hasData = dataTime !== null;
   useEffect(() => {
-    const timer = setTimeout(() => {
-      streamAgent('/agent/trigger', { trigger: 'periodic_scan' }).then(() => {
-        initialLoadDone.current = true;
-      });
-    }, 1500);
-    return () => clearTimeout(timer);
-  }, [streamAgent]);
+    if (!hasData) return;
+    streamAgent('/agent/trigger', { trigger: 'periodic_scan' }).then(() => {
+      initialLoadDone.current = true;
+    });
+  }, [hasData, streamAgent]);
 
   /* ── Trigger: zone focus on map movement (2s debounce) ── */
   useEffect(() => {
@@ -744,42 +554,30 @@ export default function ZeroStrikeDashboard() {
     return () => { if (mapMoveTimer.current) clearTimeout(mapMoveTimer.current); };
   }, [viewState.latitude, viewState.longitude, streamAgent]);
 
-  /* ── Trigger: threat count change ── */
-  useEffect(() => {
-    const count = ctxThreats?.length ?? 0;
-    if (prevThreatCount.current !== null && prevThreatCount.current !== count) {
-      streamAgent('/agent/trigger', {
-        trigger: 'metric_change',
-        data: { old: prevThreatCount.current, new: count },
-      });
-    }
-    prevThreatCount.current = count;
-  }, [ctxThreats?.length, streamAgent]);
-
   /* ── Trigger: replay start ── */
   useEffect(() => {
     if (replayMode && !prevReplayMode.current) {
-      streamAgent('/agent/trigger', { trigger: 'replay_start' });
+      streamAgent('/agent/trigger', { trigger: 'replay_start', data: { timestamp: replayStep.time } });
       lastReplayTriggerIdx.current = 0;
     }
     prevReplayMode.current = replayMode;
-  }, [replayMode, streamAgent]);
+  }, [replayMode, replayStep, streamAgent]);
 
-  /* ── Trigger: replay update (every ~5 steps) ── */
+  /* ── Trigger: replay update (every 5 steps) ── */
   useEffect(() => {
-    if (!replayMode || !replayData) return;
+    if (!replayMode) return;
     if (replayIndex - lastReplayTriggerIdx.current >= 5 && !processingRef.current) {
       lastReplayTriggerIdx.current = replayIndex;
-      const ts = replayData.timestamps[replayIndex] || '';
       streamAgent('/agent/trigger', {
         trigger: 'replay_update',
-        data: { timestamp: ts, threat_count: ctxThreats?.length ?? 0, index: replayIndex },
+        data: { timestamp: replayStep.time, threat_count: replayStep.threats.features.length, index: replayIndex },
       });
     }
-  }, [replayIndex, replayMode, replayData, ctxThreats?.length, streamAgent]);
+  }, [replayIndex, replayMode, replayStep, streamAgent]);
 
   /* ── Fetch radar tileset (RainViewer) ── */
   useEffect(() => {
+    if (!radarEnabled) return undefined;
     let cancelled = false;
     const fetchRadar = async () => {
       try {
@@ -808,20 +606,7 @@ export default function ZeroStrikeDashboard() {
     fetchRadar();
     const id = setInterval(fetchRadar, RADAR_REFRESH_MS);
     return () => { cancelled = true; clearInterval(id); };
-  }, []);
-
-  /* ── Fetch storm cells ── */
-  useEffect(() => {
-    async function fetchStorms() {
-      try {
-        const res = await fetch('/api/storms');
-        if (res.ok) setStormCells(await res.json());
-      } catch {}
-    }
-    fetchStorms();
-    const id = setInterval(fetchStorms, 30000);
-    return () => clearInterval(id);
-  }, []);
+  }, [radarEnabled]);
 
   /* ── Send user message to agent ── */
   const sendMessage = async () => {
@@ -909,7 +694,6 @@ export default function ZeroStrikeDashboard() {
       arrived: false,
     };
     setDroneRoutes((prev) => [...prev, newRoute]);
-    setDeployedCount((c) => c + 1);
 
     // Animate over ~4 seconds
     const startTime = performance.now();
@@ -951,37 +735,30 @@ export default function ZeroStrikeDashboard() {
   useEffect(() => () => { if (droneAnimRef.current) cancelAnimationFrame(droneAnimRef.current); }, []);
 
   /* ── Build GeoJSON from context data for map layers ── */
-  const threatGeoJSON = ctxLandRisk; // land risk is the GeoJSON FeatureCollection already
-  // Get raw threats GeoJSON from context (threats are flat array, we need GeoJSON from /api/threats)
-  // We'll build threat polygons from the flat threats array using circleRing
   const threatPolygonsGeoJSON = {
     type: 'FeatureCollection',
-    features: (ctxThreats || []).map((t) => ({
+    features: threats.map((t) => ({
       type: 'Feature',
       properties: {
         cell_id: t.id,
-        severity_score: (t.probability ?? 0) / 100,
-        response_priority: t.level,
-        time_to_collision_hours: (t.etaMin ?? 0) / 60,
+        severity_score: t.severity / 100,
+        response_priority: t.priority,
+        time_to_collision_hours: t.etaMin / 60,
         level: t.level,
       },
       geometry: {
         type: 'Polygon',
-        coordinates: [circleRing([t.lng, t.lat], t.radiusKm || 5)],
+        coordinates: [circleRing([t.lng, t.lat], t.radiusKm)],
       },
     })),
   };
 
-  const landRiskHeatGeoJSON = useMemo(() => buildLandRiskHeatGeoJSON(ctxLandRisk), [ctxLandRisk]);
-  const stormGeoJSON = buildStormGeoJSON(stormCells);
-  const stormArrowsGeoJSON = buildStormArrowsGeoJSON(stormCells);
-  const stormCollisionGeoJSON = useMemo(
-    () => buildStormCollisionGeoJSON(stormCells, ctxLandRisk),
-    [stormCells, ctxLandRisk],
-  );
+  const landRiskHeatGeoJSON = useMemo(() => buildLandRiskHeatGeoJSON(landRisk), [landRisk]);
+  const stormGeoJSON = buildStormGeoJSON(storms);
+  const stormArrowsGeoJSON = buildStormArrowsGeoJSON(storms);
   const depotGeoJSON = buildDepotGeoJSON();
 
-  const statusLabel = replayMode ? 'REPLAY' : isLive ? 'ONLINE' : 'ENGINE OFFLINE';
+  const statusLabel = replayMode ? 'REPLAY' : isLive ? 'ENGINE ONLINE' : 'ENGINE OFFLINE';
   const statusColor = replayMode ? '#f97316' : isLive ? '#22c55e' : '#ef4444';
 
   const radarTileUrl = radarFrame?.tileUrl || null;
@@ -1104,8 +881,8 @@ export default function ZeroStrikeDashboard() {
               )}
 
               {/* ── Land Risk Layer ── */}
-              {ctxLandRisk?.features?.length > 0 && (
-                <Source id="land-risk" type="geojson" data={ctxLandRisk}>
+              {landRisk?.features?.length > 0 && (
+                <Source id="land-risk" type="geojson" data={landRisk}>
                   <Layer id="land-risk-fill" type="fill" paint={{
                     'fill-color': ['match', ['get', 'level'],
                       'critical', 'rgba(239, 68, 68, 0.25)',
@@ -1158,27 +935,6 @@ export default function ZeroStrikeDashboard() {
                 </>
               )}
 
-              {/* ── Storm × Terrain Collision Highlight ── */}
-              {stormCollisionGeoJSON.features.length > 0 && (
-                <Source id="storm-collisions" type="geojson" data={stormCollisionGeoJSON}>
-                  <Layer id="storm-collision-fill" type="fill" paint={{
-                    'fill-color': 'rgba(239, 68, 68, 0.18)',
-                    'fill-opacity': 0.35,
-                  }} />
-                  <Layer id="storm-collision-glow" type="line" paint={{
-                    'line-color': '#ff3b30',
-                    'line-width': 6,
-                    'line-opacity': 0.4,
-                    'line-blur': 2,
-                  }} />
-                  <Layer id="storm-collision-line" type="line" paint={{
-                    'line-color': '#ff3b30',
-                    'line-width': 2,
-                    'line-opacity': 0.9,
-                  }} />
-                </Source>
-              )}
-
               {/* ── Threat Polygons Layer ── */}
               {threatPolygonsGeoJSON.features.length > 0 && (
                 <Source id="threats" type="geojson" data={threatPolygonsGeoJSON}>
@@ -1203,8 +959,8 @@ export default function ZeroStrikeDashboard() {
               )}
 
               {/* ── Routes Layer ── */}
-              {ctxRoutes?.features?.length > 0 && (
-                <Source id="routes" type="geojson" data={ctxRoutes}>
+              {routes?.features?.length > 0 && (
+                <Source id="routes" type="geojson" data={routes}>
                   <Layer id="route-line" type="line" paint={{
                     'line-color': '#facc15',
                     'line-width': 1.5,
@@ -1215,8 +971,8 @@ export default function ZeroStrikeDashboard() {
               )}
 
               {/* ── Collision Zones Layer ── */}
-              {ctxCollisions?.features?.length > 0 && (
-                <Source id="collisions" type="geojson" data={ctxCollisions}>
+              {collisions?.features?.length > 0 && (
+                <Source id="collisions" type="geojson" data={collisions}>
                   <Layer id="collision-fill" type="fill" paint={{
                     'fill-color': 'rgba(239, 68, 68, 0.2)',
                     'fill-opacity': 0.35,
@@ -1359,44 +1115,36 @@ export default function ZeroStrikeDashboard() {
             </div>
           </div>
           <div style={{ display: 'flex', alignItems: 'center', gap: 20, fontSize: 10, letterSpacing: '0.08em' }}>
-            {[['air', '7 M/S NW'], ['layers', '243.4 HA'], ['wb_sunny', '36°C']].map(([icon, label]) => (
-              <div key={icon} style={{ display: 'flex', alignItems: 'center', gap: 5, color: 'rgba(200,205,214,0.7)' }}>
-                <span className="material-icons-outlined" style={{ fontSize: 14, color: 'rgba(249,115,22,0.7)' }}>{icon}</span>
-                {label}
-              </div>
-            ))}
             <div style={{ display: 'flex', alignItems: 'center', gap: 5, color: '#f97316' }}>
               <span className="material-icons-outlined" style={{ fontSize: 14 }}>schedule</span>
-              <LiveClock />
+              {formatDataTime(dataTime)}
             </div>
-            {toggleReplay && (
-              <div style={{ display: 'flex', gap: 2, marginRight: 4 }}>
-                <button
-                  onClick={!replayMode ? undefined : toggleReplay}
-                  style={{
-                    background: !replayMode ? 'rgba(34,197,94,0.15)' : 'transparent',
-                    border: `1px solid ${!replayMode ? 'rgba(34,197,94,0.4)' : 'rgba(200,205,214,0.15)'}`,
-                    color: !replayMode ? '#22c55e' : 'rgba(200,205,214,0.35)',
-                    fontSize: 8, padding: '3px 8px', letterSpacing: '0.1em',
-                    cursor: replayMode ? 'pointer' : 'default', fontFamily: 'inherit',
-                  }}
-                >
-                  LIVE
-                </button>
-                <button
-                  onClick={replayLoading ? undefined : toggleReplay}
-                  style={{
-                    background: replayMode ? 'rgba(249,115,22,0.15)' : 'transparent',
-                    border: `1px solid ${replayMode ? 'rgba(249,115,22,0.4)' : 'rgba(200,205,214,0.15)'}`,
-                    color: replayMode ? '#f97316' : 'rgba(200,205,214,0.35)',
-                    fontSize: 8, padding: '3px 8px', letterSpacing: '0.1em',
-                    cursor: replayLoading ? 'wait' : 'pointer', fontFamily: 'inherit',
-                  }}
-                >
-                  {replayLoading ? 'LOADING...' : 'REPLAY'}
-                </button>
-              </div>
-            )}
+            <div style={{ display: 'flex', gap: 2, marginRight: 4 }}>
+              <button
+                onClick={!replayMode ? undefined : toggleReplay}
+                style={{
+                  background: !replayMode ? 'rgba(34,197,94,0.15)' : 'transparent',
+                  border: `1px solid ${!replayMode ? 'rgba(34,197,94,0.4)' : 'rgba(200,205,214,0.15)'}`,
+                  color: !replayMode ? '#22c55e' : 'rgba(200,205,214,0.35)',
+                  fontSize: 8, padding: '3px 8px', letterSpacing: '0.1em',
+                  cursor: replayMode ? 'pointer' : 'default', fontFamily: 'inherit',
+                }}
+              >
+                SNAPSHOT
+              </button>
+              <button
+                onClick={replayLoading ? undefined : toggleReplay}
+                style={{
+                  background: replayMode ? 'rgba(249,115,22,0.15)' : 'transparent',
+                  border: `1px solid ${replayMode ? 'rgba(249,115,22,0.4)' : 'rgba(200,205,214,0.15)'}`,
+                  color: replayMode ? '#f97316' : 'rgba(200,205,214,0.35)',
+                  fontSize: 8, padding: '3px 8px', letterSpacing: '0.1em',
+                  cursor: replayLoading ? 'wait' : 'pointer', fontFamily: 'inherit',
+                }}
+              >
+                {replayLoading ? 'LOADING...' : 'REPLAY'}
+              </button>
+            </div>
             <div style={{ display: 'flex', alignItems: 'center', gap: 5 }}>
               <div style={{ width: 6, height: 6, background: statusColor, animation: 'zs-pulse 1.4s ease-in-out infinite' }} />
               <span style={{ fontSize: 9, color: statusColor, letterSpacing: '0.12em' }}>{statusLabel}</span>
@@ -1408,92 +1156,16 @@ export default function ZeroStrikeDashboard() {
         <div className="zs-infobar">
           <div className="zs-infobar-inner">
 
-            {/* 1 — Empty slot */}
-            <div className="zs-col">
-              <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: 8 }}>
-                <span className="material-icons-outlined" style={{ fontSize: 14, color: 'rgba(249,115,22,0.85)' }}>widgets</span>
-                <span className="zs-section-label" style={{ color: 'rgba(249,115,22,0.85)' }}>Empty Slot</span>
-                <span className="zs-badge zs-badge-empty" style={{ marginLeft: 'auto' }}>UNUSED</span>
-              </div>
-              <div style={{ flex: 1, height: 64, display: 'flex', alignItems: 'center', justifyContent: 'center', border: '1px dashed rgba(249,115,22,0.25)' }}>
-                <span className="material-icons-outlined" style={{ fontSize: 20, color: 'rgba(249,115,22,0.5)' }}>add</span>
-              </div>
-            </div>
-
-            <div className="zs-col-sep" />
-
-            {/* 2 — Global view */}
-            <div className="zs-col">
-              <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: 8 }}>
-                <span className="material-icons-outlined" style={{ fontSize: 14, color: '#f97316' }}>public</span>
-                <span className="zs-section-label" style={{ color: '#e2e8f0' }}>Global View</span>
-                <span className="zs-badge zs-badge-live" style={{ marginLeft: 'auto' }}>LIVE</span>
-              </div>
-              <div style={{ height: 64, background: 'rgba(0,0,0,0.3)', border: '1px solid rgba(249,115,22,0.3)', overflow: 'hidden' }}>
-                <svg viewBox="0 0 360 140" style={{ width: '100%', height: '100%' }} preserveAspectRatio="xMidYMid slice">
-                  <line x1="0" y1="70" x2="360" y2="70" stroke="rgba(249,115,22,0.2)" strokeWidth="0.5" />
-                  <line x1="180" y1="0" x2="180" y2="140" stroke="rgba(249,115,22,0.2)" strokeWidth="0.5" />
-                  {['M40,30 L80,25 L100,35 L105,50 L95,60 L80,65 L65,60 L50,55 L40,45Z','M85,70 L95,68 L105,80 L100,100 L90,110 L80,105 L75,90 L80,75Z','M160,25 L180,22 L190,28 L185,40 L175,42 L165,38 L160,30Z','M165,50 L185,48 L195,55 L190,80 L180,95 L170,90 L160,75 L160,60Z','M200,20 L260,18 L280,30 L275,50 L260,55 L240,50 L220,45 L200,40 L195,30Z','M270,80 L295,78 L300,90 L290,100 L275,98 L268,90Z'].map((d, i) => (
-                    <path key={i} d={d} fill="rgba(249,115,22,0.22)" stroke="rgba(249,115,22,0.7)" strokeWidth="0.8" />
-                  ))}
-                  <circle cx="75"  cy="45" r="2.5" fill="#f97316" /><circle cx="175" cy="35" r="2.5" fill="#f97316" />
-                  <circle cx="250" cy="38" r="2"   fill="#22c55e" /><circle cx="285" cy="88" r="2"   fill="#22c55e" />
-                </svg>
-              </div>
-            </div>
-
-            <div className="zs-col-sep" />
-
-            {/* 3 — Key metrics */}
-            <div className="zs-col">
-              <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: 8 }}>
-                <span className="material-icons-outlined" style={{ fontSize: 14, color: '#f97316' }}>analytics</span>
-                <span className="zs-section-label" style={{ color: '#e2e8f0' }}>Key Metrics</span>
-                <span style={{ marginLeft: 'auto', fontSize: 8, color: 'rgba(249,115,22,0.9)', letterSpacing: '0.1em' }}>REAL-TIME</span>
-              </div>
-              <KeyMetricsLive deployedOverride={deployedCount} />
-            </div>
-
-            <div className="zs-col-sep" />
-
-            {/* 4 — CCTV */}
-            <div className="zs-col">
-              <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: 8 }}>
-                <span className="material-icons-outlined" style={{ fontSize: 14, color: '#f97316' }}>videocam</span>
-                <span className="zs-section-label" style={{ color: '#e2e8f0' }}>Live Feed</span>
-                <span className="zs-badge zs-badge-rec zs-pulse" style={{ marginLeft: 'auto' }}>● REC</span>
-              </div>
-              <div className="zs-cctv" style={{ height: 64, background: '#000', border: '1px solid rgba(249,115,22,0.35)', position: 'relative' }}>
-                <LiveFeedCamera />
-                <div style={{ position: 'absolute', left: '50%', top: 0, bottom: 0, width: 1, transform: 'translateX(-50%)', background: 'rgba(249,115,22,0.5)', zIndex: 10, pointerEvents: 'none' }} />
-                <div style={{ position: 'absolute', inset: 0, pointerEvents: 'none', backgroundImage: 'repeating-linear-gradient(0deg, transparent, transparent 2px, rgba(249,115,22,0.04) 2px, rgba(249,115,22,0.04) 4px)' }} />
-                {[{ top:4, left:4, borderTop:'1.5px solid rgba(249,115,22,0.85)', borderLeft:'1.5px solid rgba(249,115,22,0.85)' },{ top:4, right:4, borderTop:'1.5px solid rgba(249,115,22,0.85)', borderRight:'1.5px solid rgba(249,115,22,0.85)' },{ bottom:4, left:4, borderBottom:'1.5px solid rgba(249,115,22,0.85)', borderLeft:'1.5px solid rgba(249,115,22,0.85)' },{ bottom:4, right:4, borderBottom:'1.5px solid rgba(249,115,22,0.85)', borderRight:'1.5px solid rgba(249,115,22,0.85)' }].map((s, i) => (
-                  <div key={i} style={{ position: 'absolute', width: 8, height: 8, ...s }} />
-                ))}
-                <div style={{ position: 'absolute', bottom: 4, left: 6, fontSize: 7, color: 'rgba(249,115,22,0.75)', letterSpacing: '0.06em' }}><LiveClock /> — CAM-04</div>
-                <div style={{ position: 'absolute', top: 4, right: 6, fontSize: 7, color: 'rgba(239,68,68,0.9)', letterSpacing: '0.1em' }}>REC</div>
-              </div>
-            </div>
-
+            <KeyMetrics threats={threats} fleet={fleet} storms={storms} />
           </div>
 
-          {/* 5 — Drone panel */}
+          {/* Drone panel */}
           <div className="zs-drone-col">
             <div className="zs-panel" style={{ height: '100%', display: 'flex', flexDirection: 'column' }}>
               <div style={{ position: 'absolute', inset: 0, opacity: 0.14, background: 'repeating-linear-gradient(-45deg, transparent, transparent 4px, rgba(249,115,22,0.8) 4px, rgba(249,115,22,0.8) 5px)' }} />
               <div style={{ position: 'relative', zIndex: 1, flex: 1, display: 'flex', alignItems: 'center', justifyContent: 'center', padding: '6px 8px 4px' }}>
                 <video src="/drone%20rotating.MP4" autoPlay loop muted playsInline
                   style={{ width: '100%', height: 70, objectFit: 'contain', filter: 'drop-shadow(0 4px 20px rgba(249,115,22,0.4)) brightness(1.3) contrast(1.1)', display: 'block' }} />
-              </div>
-              <div style={{ position: 'relative', zIndex: 1, display: 'flex', justifyContent: 'space-between', alignItems: 'center', padding: '6px 10px', background: 'rgba(0,0,0,0.5)', borderTop: '1px solid rgba(249,115,22,0.35)' }}>
-                <div style={{ display: 'flex', alignItems: 'center', gap: 4 }}>
-                  <span className="material-icons-outlined" style={{ fontSize: 12, color: '#22c55e' }}>battery_charging_full</span>
-                  <span style={{ fontSize: 10, fontWeight: 700, color: '#fff' }}>4364<span style={{ color: 'rgba(200,205,214,0.4)', fontWeight: 400 }}>/4666 mAh</span></span>
-                </div>
-                <div style={{ display: 'flex', alignItems: 'center', gap: 4 }}>
-                  <span className="material-icons-outlined" style={{ fontSize: 12, color: '#60a5fa' }}>thermostat</span>
-                  <span style={{ fontSize: 10, fontWeight: 700, color: '#fff' }}>0<span style={{ color: 'rgba(200,205,214,0.4)', fontWeight: 400 }}>°C</span></span>
-                </div>
               </div>
             </div>
           </div>
@@ -1533,25 +1205,7 @@ export default function ZeroStrikeDashboard() {
             <div className="zs-map-grid" />
             <div className="zs-map-vignette" />
 
-            {/* Left toolbar */}
-            <div className="zs-toolbar" style={{ pointerEvents: 'auto' }}>
-              {['near_me', 'grid_view', 'map', 'eco'].map((icon, i) => (
-                <button key={icon} className={`zs-tb-btn${i === 1 ? ' zs-active' : ''}`}>
-                  <span className="material-icons-outlined" style={{ fontSize: 16 }}>{icon}</span>
-                </button>
-              ))}
-              <div className="zs-tb-sep" />
-              <button className="zs-tb-btn">
-                <span className="material-icons-outlined" style={{ fontSize: 16 }}>settings</span>
-              </button>
-            </div>
-
-            <div className="zs-map-label zs-map-label-top" style={{ pointerEvents: 'none' }}>
-              <div style={{ width: 5, height: 5, background: '#22c55e', animation: 'zs-pulse 1.4s ease-in-out infinite' }} />
-              Mission Map Active
-            </div>
-
-            <div className="zs-map-coord" style={{ position: 'absolute', bottom: 10, left: 58, zIndex: 20, pointerEvents: 'none', padding: '6px 10px', display: 'flex', flexDirection: 'column', gap: 3 }}>
+            <div className="zs-map-coord" style={{ position: 'absolute', bottom: replayMode ? 56 : 10, left: 10, zIndex: 20, pointerEvents: 'none', padding: '6px 10px', display: 'flex', flexDirection: 'column', gap: 3 }}>
               {[['LAT', viewState.latitude.toFixed(5) + '°'], ['LON', viewState.longitude.toFixed(5) + '°'], ['ZOOM', viewState.zoom.toFixed(1)]].map(([label, val]) => (
                 <div key={label} style={{ display: 'flex', alignItems: 'baseline', gap: 10 }}>
                   <span style={{ fontSize: 8, color: 'rgba(249,115,22,0.55)', letterSpacing: '0.12em', minWidth: 32 }}>{label}</span>
@@ -1569,32 +1223,26 @@ export default function ZeroStrikeDashboard() {
               />
             )}
 
-            {/* Replay: Split Counter */}
-            {replayMode && replayData && (
-              <SplitCounter
-                progress={replayData.timestamps.length > 1 ? replayIndex / (replayData.timestamps.length - 1) : 0}
-                interceptedCount={replayIntercepted}
-              />
-            )}
-
-            {/* Replay: Timeline Scrubber */}
-            {replayMode && replayData && (
-              <TimelineScrubber
-                timestamps={replayData.timestamps}
-                currentIndex={replayIndex}
-                playing={replayPlaying}
-                speed={replaySpeed}
-                onSeek={setReplayIndex}
-                onTogglePlay={() => setReplayPlaying((p) => !p)}
-                onSetSpeed={setReplaySpeed}
-              />
+            {replayStep && (
+              <>
+                <SplitCounter firesDetected={replayStep.firesDetected} reachable={replayStep.reachable} />
+                <TimelineScrubber
+                  timestamps={replaySteps.map((s) => s.time)}
+                  currentIndex={replayIndex}
+                  playing={replayPlaying}
+                  speed={replaySpeed}
+                  onSeek={setReplayIndex}
+                  onTogglePlay={toggleReplayPlaying}
+                  onSetSpeed={setReplaySpeed}
+                />
+              </>
             )}
 
             {radarEnabled && (
               <div className="zs-radar-attrib">
                 <span className="material-icons-outlined" style={{ fontSize: 12 }}>radar</span>
                 <span>
-                  {radarTileUrl ? 'RADAR LIVE' : (radarError ? 'RADAR OFFLINE' : 'RADAR LOADING')}
+                  {radarTileUrl ? "TODAY'S RADAR, NOT 2020" : (radarError ? 'RADAR OFFLINE' : 'RADAR LOADING')}
                 </span>
                 {radarTileUrl && <span>{radarTimestampLabel}</span>}
                 <span style={{ opacity: 0.5 }}>|</span>
@@ -1602,15 +1250,9 @@ export default function ZeroStrikeDashboard() {
               </div>
             )}
 
-            <div className="zs-map-label zs-map-label-bottom" style={{ pointerEvents: 'auto' }}>
-              <button className="zs-label-btn" style={{ display: 'flex', alignItems: 'center', gap: 4 }}>
-                <span className="material-icons-outlined" style={{ fontSize: 12 }}>open_with</span>PAN
-              </button>
+            <div className="zs-map-label zs-map-label-bottom" style={{ pointerEvents: 'auto', bottom: replayMode ? 56 : undefined }}>
               <button className={`zs-label-btn${drawMode ? ' zs-active' : ''}`} style={{ display: 'flex', alignItems: 'center', gap: 4 }} onClick={() => setDrawMode((d) => !d)}>
                 <span className="material-icons-outlined" style={{ fontSize: 12 }}>crop_free</span>{drawMode ? 'DRAW…' : 'ZOOM'}
-              </button>
-              <button className="zs-label-btn" style={{ display: 'flex', alignItems: 'center', gap: 4 }}>
-                <span className="material-icons-outlined" style={{ fontSize: 12 }}>lock</span>LOCK
               </button>
               <button
                 className={`zs-label-btn${radarEnabled ? ' zs-active' : ''}`}
@@ -1619,7 +1261,7 @@ export default function ZeroStrikeDashboard() {
                 title={radarEnabled ? 'Disable radar overlay' : 'Enable radar overlay'}
               >
                 <span className="material-icons-outlined" style={{ fontSize: 12 }}>radar</span>
-                {radarEnabled ? 'RADAR' : 'RADAR OFF'}
+                TODAY&apos;S RADAR
               </button>
             </div>
           </div>
@@ -1643,7 +1285,7 @@ export default function ZeroStrikeDashboard() {
                   </div>
                 </div>
                 <span className={`zs-badge ${isProcessing ? 'zs-badge-thinking' : 'zs-badge-live'}`} style={{ marginLeft: 'auto' }}>
-                  {isProcessing ? 'ACTIVE' : 'LIVE'}
+                  {isProcessing ? 'ACTIVE' : 'READY'}
                 </span>
               </div>
             </div>
@@ -1679,18 +1321,8 @@ export default function ZeroStrikeDashboard() {
 
         {/* ── FOOTER ── */}
         <footer className="zs-footer">
-          <div style={{ display: 'flex', gap: 24 }}>
-            <span style={{ display: 'flex', alignItems: 'center', gap: 6, color: '#22c55e' }}>
-              <div style={{ width: 5, height: 5, background: '#22c55e', animation: 'zs-pulse 1.4s ease-in-out infinite' }} />
-              System Link: Stable
-            </span>
-            <span style={{ color: 'rgba(200,205,214,0.35)' }}>GPS: 14 Satellites · RTK Fixed</span>
-            <span style={{ color: 'rgba(200,205,214,0.35)' }}>Proj: Mercator · WGS84</span>
-          </div>
-          <div style={{ display: 'flex', gap: 24 }}>
-            <span style={{ color: 'rgba(200,205,214,0.35)' }}>Telemetry: 100ms</span>
-            <span style={{ color: '#f97316', fontWeight: 600 }}>Admin: MF-CONTROLLER-ALPHA</span>
-          </div>
+          <span>Historical replay · drones are simulated</span>
+          <span>Weather: ERA5 · Fires: NASA FIRMS · August 2020</span>
         </footer>
 
       </div>

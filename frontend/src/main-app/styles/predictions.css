@@ -31,26 +31,11 @@
   font-weight: 600;
 }
 
-.pred-live-badge {
+.pred-time {
   font-size: 9px;
-  padding: 2px 6px;
-  border-radius: 2px;
-  background: rgba(16, 185, 129, 0.1);
-  color: var(--green);
+  color: var(--text-dim);
   letter-spacing: 0.1em;
-  font-weight: 600;
-  display: flex;
-  align-items: center;
-  gap: 4px;
-}
-
-.pred-live-badge::before {
-  content: '';
-  width: 4px;
-  height: 4px;
-  border-radius: 50%;
-  background: var(--green);
-  animation: pulse-green 2s ease-in-out infinite;
+  font-family: var(--font-mono);
 }
 
 .pred-stat-group {
@@ -215,7 +200,6 @@
 .pred-table tbody tr.critical { background: rgba(239, 68, 68, 0.03); }
 .pred-table tbody tr.high     { background: rgba(245, 158, 11, 0.03); }
 
-.pred-table tbody tr.neutralized { opacity: 0.5; filter: grayscale(0.8); }
 
 .pred-table td {
   padding: 12px 16px;
@@ -245,7 +229,6 @@
 .pred-prob.high     { color: var(--orange); }
 .pred-prob.medium   { color: #eab308; }
 .pred-prob.low      { color: var(--text-dim); }
-.pred-prob.zero     { color: var(--green); }
 
 /* Risk badge */
 .risk-badge {
@@ -273,15 +256,6 @@
 .pred-eta.urgent { color: var(--red); }
 .pred-eta.soon   { color: var(--orange); }
 
-/* Confidence */
-.pred-conf {
-  font-size: 11px;
-  font-weight: 500;
-}
-.pred-conf.high-conf { color: var(--green); }
-.pred-conf.med-conf  { color: var(--text-secondary); }
-.pred-conf.low-conf  { color: var(--text-dim); }
-
 /* Recommendation badge */
 .rec-badge {
   display: inline-block;
@@ -296,7 +270,6 @@
 .rec-badge.DISPATCH { color: var(--cyan);   background: rgba(56, 189, 248, 0.1); border: 1px solid rgba(56, 189, 248, 0.2); }
 .rec-badge.MONITOR  { color: #eab308;       background: rgba(234, 179, 8, 0.1); }
 .rec-badge.STANDBY  { color: var(--text-dim); background: transparent; border: 1px solid rgba(255, 255, 255, 0.1); }
-.rec-badge.NONE     { color: var(--green);  background: rgba(16, 185, 129, 0.1); }
 
 /* Status */
 .pred-status {
@@ -309,8 +282,7 @@
   font-weight: 600;
 }
 .pred-status.active      { color: var(--cyan-dim); }
-.pred-status.dispatching { color: var(--green); }
-.pred-status.neutralized { color: var(--text-dim); }
+.pred-status.assigned    { color: var(--green); }
 
 /* ─── Right Panel ──────────────────────────────────────────────────── */
 .forecast-panel {
@@ -379,5 +351,3 @@
 .model-stat-row:last-child { border-bottom: none; }
 .model-stat-label { color: var(--text-dim); text-transform: uppercase; letter-spacing: 0.05em; }
 .model-stat-value { color: var(--text-primary); font-family: var(--font-mono); }
-.model-stat-value.green  { color: var(--green); }
-.model-stat-value.cyan   { color: var(--cyan); }

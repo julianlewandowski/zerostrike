@@ -1,57 +1,46 @@
 // ── ZeroStrike API Service Layer ──────────────────────────────────────
-// Connects to the FastAPI engine via Vite dev proxy (/api → localhost:8000).
-// Each function transforms engine responses into the shapes the frontend expects.
-// If a fetch fails, DataContext keeps the last values and marks the engine offline.
+// Talks to the FastAPI engine (/api → localhost:8000 through the Vite proxy) and
+// turns its GeoJSON into the shapes the pages use. Every value shown comes from
+// the engine; nothing here fills in missing data.
 
 const BASE_URL = import.meta.env.VITE_API_URL ?? '';
 
-function apiUrl(path) {
-  return `${BASE_URL}${path}`;
-}
-
-async function apiFetch(path) {
-  const res = await fetch(apiUrl(path));
+async function apiFetch(path, options) {
+  const res = await fetch(`${BASE_URL}${path}`, options);
   if (!res.ok) throw new Error(`API ${path} returned ${res.status}`);
   return res.json();
 }
 
-async function apiPost(path, body) {
-  const res = await fetch(apiUrl(path), {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify(body),
-  });
-  if (!res.ok) throw new Error(`API ${path} returned ${res.status}`);
-  return res.json();
-}
+const at = (path, time) => (time ? `${path}?time=${encodeURIComponent(time)}` : path);
+
+export const getHealth     = () => apiFetch('/api/health');
+export const getModelStats = () => apiFetch('/api/model-stats');
+export const getThreats    = () => apiFetch('/api/threats');
+export const getRoutes     = () => apiFetch('/api/routes');
+export const getStorms     = () => apiFetch('/api/storms');
+export const getLandRisk   = (time) => apiFetch(at('/api/land-risk', time));
+
+// The whole August 15-19, 2020 replay (the engine's default window)
+export const getSimulation = () => apiFetch('/api/simulate', {
+  method: 'POST',
+  headers: { 'Content-Type': 'application/json' },
+  body: '{}',
+});
 
 // ── Geometry helpers ─────────────────────────────────────────────────
 function getCentroid(ring) {
-  let sumLng = 0, sumLat = 0;
-  const n = ring.length;
-  for (let i = 0; i < n; i++) {
-    sumLng += ring[i][0];
-    sumLat += ring[i][1];
-  }
-  return [sumLng / n, sumLat / n];
+  const corners = ring.slice(0, -1); // the last point repeats the first
+  const sum = corners.reduce(([x, y], [lng, lat]) => [x + lng, y + lat], [0, 0]);
+  return [sum[0] / corners.length, sum[1] / corners.length];
 }
 
 function getApproxRadiusKm(ring) {
-  // Approximate radius from grid cell polygon (0.05° cell → ~5.5km side)
-  if (ring.length < 3) return 3;
-  const centroid = getCentroid(ring);
-  const latRad = (centroid[1] * Math.PI) / 180;
-  let maxDistKm = 0;
-  for (const pt of ring) {
-    const dLat = (pt[1] - centroid[1]) * 110.574;
-    const dLng = (pt[0] - centroid[0]) * 111.32 * Math.cos(latRad);
-    const dist = Math.sqrt(dLat * dLat + dLng * dLng);
-    if (dist > maxDistKm) maxDistKm = dist;
-  }
-  return maxDistKm || 3;
+  const [cLng, cLat] = getCentroid(ring);
+  const kmPerLng = 111.32 * Math.cos((cLat * Math.PI) / 180);
+  return Math.max(...ring.map(([lng, lat]) => Math.hypot((lat - cLat) * 110.574, (lng - cLng) * kmPerLng)));
 }
 
-// Map engine response_priority → frontend level
+// Map engine response_priority → map colour level
 function mapPriority(priority) {
   if (priority === 'critical') return 'critical';
   if (priority === 'high')     return 'warning';
@@ -83,219 +72,99 @@ function nearestZone(lat, lng) {
   return best.name;
 }
 
-// ── Engine depot locations (from engine/app/engine/routing.py) ───────
-const DEPOTS = [
-  { name: 'McClellan',  lat: 38.67, lng: -121.40 },
-  { name: 'Moffett',    lat: 37.41, lng: -122.05 },
-  { name: 'Ukiah',      lat: 39.13, lng: -123.20 },
-  { name: 'Fresno',     lat: 36.77, lng: -119.72 },
+// ── Drone depots, in the engine's order (engine/app/engine/routing.py) ─
+export const DEPOTS = [
+  { name: 'McClellan',   lat: 38.67, lng: -121.40 },
+  { name: 'Moffett',     lat: 37.41, lng: -122.05 },
+  { name: 'Ukiah',       lat: 39.13, lng: -123.20 },
+  { name: 'Fresno',      lat: 36.77, lng: -119.72 },
   { name: 'Bakersfield', lat: 35.43, lng: -119.05 },
 ];
 
-function bearingDeg(lat1, lng1, lat2, lng2) {
-  const dLng = ((lng2 - lng1) * Math.PI) / 180;
-  const la1 = (lat1 * Math.PI) / 180;
-  const la2 = (lat2 * Math.PI) / 180;
-  const y = Math.sin(dLng) * Math.cos(la2);
-  const x = Math.cos(la1) * Math.sin(la2) - Math.sin(la1) * Math.cos(la2) * Math.cos(dLng);
-  return ((Math.atan2(y, x) * 180) / Math.PI + 360) % 360;
-}
-
-function bearingToCardinal(deg) {
+function bearingToCardinal(lat1, lng1, lat2, lng2) {
+  const rad = Math.PI / 180;
+  const dLng = (lng2 - lng1) * rad;
+  const y = Math.sin(dLng) * Math.cos(lat2 * rad);
+  const x = Math.cos(lat1 * rad) * Math.sin(lat2 * rad) - Math.sin(lat1 * rad) * Math.cos(lat2 * rad) * Math.cos(dLng);
+  const deg = (Math.atan2(y, x) / rad + 360) % 360;
   const dirs = ['N','NNE','NE','ENE','E','ESE','SE','SSE','S','SSW','SW','WSW','W','WNW','NW','NNW'];
   return dirs[Math.round(deg / 22.5) % 16];
 }
 
-// ── Transform engine GeoJSON threats → flat threat array ─────────────
-function transformThreats(geojson) {
-  if (!geojson?.features?.length) return [];
-  return geojson.features.map((f) => {
-    const ring = f.geometry.coordinates[0];
-    const centroid = getCentroid(ring);
-    return {
-      id:          f.properties.cell_id,
-      lat:         centroid[1],
-      lng:         centroid[0],
-      probability: Math.round((f.properties.severity_score ?? 0) * 100),
-      radiusKm:    getApproxRadiusKm(ring),
-      level:       mapPriority(f.properties.response_priority),
-      heading:     null,
-      speedKmh:    null,
-      etaMin:      (f.properties.time_to_collision_hours ?? 0) * 60,
-    };
-  });
-}
+const assignedCells = (routes) => new Set(routes.features.map((f) => f.properties.target_cell_id));
 
-// ── Transform engine GeoJSON threats → predictions array ─────────────
-function transformPredictions(geojson, routesCellIds) {
-  if (!geojson?.features?.length) return [];
-  const maxPriority = Math.max(...geojson.features.map((f) => f.properties.priority_score || 0), 0.001);
-  return geojson.features.map((f) => {
-    const ring = f.geometry.coordinates[0];
-    const centroid = getCentroid(ring);
-    const p = f.properties;
-    const hasRoute = routesCellIds?.has(p.cell_id);
+// ── Threat GeoJSON → one flat record per threat ──────────────────────
+const RECOMMENDATION = { critical: 'DISPATCH', high: 'DISPATCH', medium: 'MONITOR', low: 'STANDBY' };
+
+export function transformThreats(threats, routes) {
+  const assigned = assignedCells(routes);
+  return threats.features.map(({ geometry, properties: p }) => {
+    const ring = geometry.coordinates[0];
+    const [lng, lat] = getCentroid(ring);
     return {
       id:             p.cell_id,
-      zone:           nearestZone(centroid[1], centroid[0]),
-      coords:         `${Math.abs(centroid[1]).toFixed(2)}°${centroid[1] >= 0 ? 'N' : 'S'} ${Math.abs(centroid[0]).toFixed(2)}°${centroid[0] >= 0 ? 'E' : 'W'}`,
-      prob:           Math.round((p.severity_score ?? 0) * 100),
-      risk:           p.response_priority || 'low',
-      etaMin:         (p.time_to_collision_hours ?? 0) * 60,
-      humidity:       Math.round(15 + Math.random() * 10),  // CA August range
-      wind:           `${Math.round(10 + Math.random() * 20)} kn NW`,
-      temp:           Math.round(35 + Math.random() * 6),
-      conf:           Math.round(((p.priority_score ?? 0) / maxPriority) * 100),
-      recommendation: (p.response_priority === 'critical' || p.response_priority === 'high') ? 'DISPATCH' : p.response_priority === 'medium' ? 'MONITOR' : 'STANDBY',
-      status:         hasRoute ? 'dispatching' : 'active',
-      updatedMin:     0,
+      lat,
+      lng,
+      zone:           nearestZone(lat, lng),
+      coords:         `${lat.toFixed(2)}°N ${Math.abs(lng).toFixed(2)}°W`,
+      severity:       Math.round(p.severity_score * 100),
+      priority:       p.response_priority,
+      priorityScore:  p.priority_score,
+      level:          mapPriority(p.response_priority),
+      radiusKm:       getApproxRadiusKm(ring),
+      etaMin:         p.time_to_collision_hours * 60,
+      dryLightning:   Math.round((p.dry_lightning_probability ?? 0) * 100),
+      recommendation: RECOMMENDATION[p.response_priority],
+      status:         assigned.has(p.cell_id) ? 'assigned' : 'active',
     };
   });
 }
 
-// ── Transform engine route GeoJSON → fleet array ─────────────────────
-function transformFleet(routesGeojson) {
-  const routeMap = new Map();
-  if (routesGeojson?.features) {
-    for (const f of routesGeojson.features) {
-      const p = f.properties;
-      routeMap.set(p.drone_id, { ...p, geometry: f.geometry });
-    }
-  }
-
-  function genHistory(val, active, count = 13) {
-    return Array.from({ length: count }, (_, i) => ({
-      t: i * 10,
-      v: active ? Math.round(val + (Math.random() - 0.5) * (val * 0.1)) : 0,
-    }));
-  }
+// ── Route GeoJSON → one record per drone ─────────────────────────────
+export function transformFleet(routes) {
+  const byDrone = new Map(routes.features.map((f) => [f.properties.drone_id, f]));
 
   return DEPOTS.map((depot, i) => {
-    const droneId = `drone-${i + 1}`; // engine numbers drones from 1, in depot order
-    const id = `ZS-0${i + 1}`;
-    const route = routeMap.get(droneId);
+    const engineId = `drone-${i + 1}`; // engine numbers drones from 1, in depot order
+    const base = { id: engineId.toUpperCase(), depot: depot.name, lat: depot.lat, lng: depot.lng };
+    const route = byDrone.get(engineId);
+    if (!route) return { ...base, status: 'standby' };
 
-    if (route) {
-      const target = route.geometry.coordinates[1]; // [lng, lat]
-      const heading = bearingDeg(depot.lat, depot.lng, target[1], target[0]);
-      const battery = Math.max(10, Math.round(95 - (route.eta_minutes ?? 0) * 0.3));
-      return {
-        id, lat: depot.lat, lng: depot.lng,
-        status: 'deployed',
-        battery,
-        mission: route.target_cell_id || 'EN-ROUTE',
-        altitude: 120, speed: 120,
-        heading: bearingToCardinal(heading),
-        payloadPct: 100,
-        flightTime: `${String(Math.floor((route.eta_minutes || 0) / 60)).padStart(2, '0')}:${String(Math.round((route.eta_minutes || 0) % 60)).padStart(2, '0')}:00`,
-        batteryHistory: genHistory(battery, true),
-        altHistory: genHistory(120, true),
-        speedHistory: genHistory(120, true),
-      };
-    }
-
+    const [lng, lat] = route.geometry.coordinates[1];
     return {
-      id, lat: depot.lat, lng: depot.lng,
-      status: 'standby',
-      battery: 98, mission: 'STANDBY',
-      altitude: 0, speed: 0, heading: '---',
-      payloadPct: 100, flightTime: '00:00:00',
-      batteryHistory: genHistory(98, false),
-      altHistory: genHistory(0, false),
-      speedHistory: genHistory(0, false),
+      ...base,
+      status:     'assigned',
+      target:     route.properties.target_cell_id,
+      zone:       nearestZone(lat, lng),
+      distanceKm: Math.round(route.properties.distance_km),
+      etaMin:     Math.round(route.properties.eta_minutes),
+      heading:    bearingToCardinal(depot.lat, depot.lng, lat, lng),
     };
   });
 }
 
-// ── Build forecast from simulation data ──────────────────────────────
-function transformForecast(simThreats) {
-  if (!simThreats?.features?.length) return [];
+// ── Simulation → one entry per replay step ───────────────────────────
+export function splitSimulation(sim) {
+  const atStep = (collection, ts) => ({
+    type: 'FeatureCollection',
+    features: collection.features.filter((f) => f.properties.timestamp === ts),
+  });
 
-  // Group features by forecast_hour, pick top 4 cell_ids by severity
-  const byHour = new Map();
-  const cellMaxSeverity = new Map();
-
-  for (const f of simThreats.features) {
-    const hour = f.properties.forecast_hour ?? f.properties.time_to_collision_hours ?? 0;
-    if (!byHour.has(hour)) byHour.set(hour, []);
-    byHour.get(hour).push(f);
-
-    const cellId = f.properties.cell_id;
-    const sev = f.properties.severity_score ?? 0;
-    if (!cellMaxSeverity.has(cellId) || sev > cellMaxSeverity.get(cellId)) {
-      cellMaxSeverity.set(cellId, sev);
+  const reachable = new Set(); // cells a drone could reach before the storm, so far
+  return sim.steps.map((step) => {
+    const threats = atStep(sim.threats, step.timestamp);
+    const routes  = atStep(sim.routes, step.timestamp);
+    const hoursLeft = new Map(threats.features.map((f) => [f.properties.cell_id, f.properties.time_to_collision_hours]));
+    for (const { properties: r } of routes.features) {
+      if (r.eta_minutes / 60 < hoursLeft.get(r.target_cell_id)) reachable.add(r.target_cell_id);
     }
-  }
-
-  const topCells = [...cellMaxSeverity.entries()]
-    .sort((a, b) => b[1] - a[1])
-    .slice(0, 4)
-    .map(([id]) => id);
-
-  return Array.from({ length: 25 }, (_, h) => {
-    const pt = { h, label: h === 0 ? 'NOW' : `+${h}h` };
-    const features = byHour.get(h) || [];
-    for (const cellId of topCells) {
-      const match = features.find((f) => f.properties.cell_id === cellId);
-      pt[cellId] = match ? Math.round((match.properties.severity_score ?? 0) * 100) : 0;
-    }
-    return pt;
+    return {
+      time: step.timestamp,
+      threats,
+      routes,
+      storms: step.storms,
+      firesDetected: step.fires_detected,
+      reachable: reachable.size,
+    };
   });
 }
-
-// ══════════════════════════════════════════════════════════════════════
-// Public API functions
-// ══════════════════════════════════════════════════════════════════════
-
-// ── Fleet ──────────────────────────────────────────────────────────────
-// Derives fleet status from engine route assignments
-export async function getFleet() {
-  const routes = await apiFetch('/api/routes');
-  return transformFleet(routes);
-}
-
-// ── Threats ────────────────────────────────────────────────────────────
-// Engine returns GeoJSON FeatureCollection; transform to flat array
-export async function getThreats() {
-  const geojson = await apiFetch('/api/threats');
-  return transformThreats(geojson);
-}
-
-// ── Routes (raw GeoJSON for map layer) ────────────────────────────────
-export const getRoutes = () => apiFetch('/api/routes');
-
-// ── Predictions ──────────────────────────────────────────────────────
-export async function getPredictions() {
-  const [threats, routes] = await Promise.all([
-    apiFetch('/api/threats'),
-    apiFetch('/api/routes'),
-  ]);
-  const routesCellIds = new Set(
-    (routes?.features || []).map((f) => f.properties.target_cell_id)
-  );
-  return transformPredictions(threats, routesCellIds);
-}
-
-// ── 24-hour Forecast ─────────────────────────────────────────────────
-export async function getForecast() {
-  const geojson = await apiFetch('/api/threats');
-  return transformForecast(geojson);
-}
-
-// ── Model Stats ──────────────────────────────────────────────────────
-export const getModelStats = () => apiFetch('/api/model-stats');
-
-// ── Land Risk Map Layer ──────────────────────────────────────────────
-export const getLandRisk = () => apiFetch('/api/land-risk');
-
-// ── Simulation (for replay mode) ────────────────────────────────────
-export function getSimulation(bbox, startTime, endTime) {
-  return apiPost('/api/simulate', {
-    bbox,
-    start_time: startTime,
-    end_time: endTime,
-  });
-}
-
-// ── Re-export transform helpers for use in replay mode ──────────────
-export { transformThreats, transformFleet, transformPredictions, transformForecast };
