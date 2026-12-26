@@ -54,6 +54,7 @@ class MapFocus(BaseModel):
 class AgentChatRequest(BaseModel):
     message: str
     map_focus: MapFocus = Field(default_factory=MapFocus)
+    time: Optional[str] = None  # moment shown on the dashboard
 
 
 class AgentTriggerRequest(BaseModel):

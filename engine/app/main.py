@@ -1,17 +1,16 @@
 import json
-import os
+from pathlib import Path
 from typing import Optional
 
 from fastapi import FastAPI, HTTPException, Query
 from fastapi.middleware.cors import CORSMiddleware
 
-from app.config import AppConfig, DEFAULT_BBOX, DEFAULT_END, DEFAULT_START
-from datetime import timedelta
-
-from app.engine.pipeline import compute_layers, compute_threats, compute_simulation
+from app.config import AppConfig, DEFAULT_BBOX, DEFAULT_END, DEFAULT_START, DEFAULT_TIME
+from app.agent import nearest_zone
+from app.engine.pipeline import compute_layers, compute_simulation, compute_threats, storm_summaries
 from app.engine.routing import plan_routes
-from app.engine.storm_tracker import get_real_storm_cells
 from app.models import BBox, SimRequest, AgentChatRequest, AgentTriggerRequest
+from app.utils.geo import CALIFORNIA_LAND_POLYGON, point_in_polygon
 from app.utils.time import parse_time, to_iso
 
 app = FastAPI(title="ZeroStrike Backend", version="0.1.0")
@@ -83,6 +82,7 @@ def health():
             },
             "default_start": DEFAULT_START,
             "default_end": DEFAULT_END,
+            "default_time": DEFAULT_TIME,
         },
     }
 
@@ -99,7 +99,7 @@ def get_layers(
     bbox = resolve_bbox(min_lon, min_lat, max_lon, max_lat)
     validate_bbox(bbox)
 
-    when = parse_time(time, DEFAULT_START)
+    when = parse_time(time, DEFAULT_TIME)
     mode = resolve_data_mode(data_mode)
 
     try:
@@ -139,7 +139,7 @@ def get_threats(
     bbox = resolve_bbox(min_lon, min_lat, max_lon, max_lat)
     validate_bbox(bbox)
 
-    when = parse_time(time, DEFAULT_START)
+    when = parse_time(time, DEFAULT_TIME)
     mode = resolve_data_mode(data_mode)
     threat_threshold = resolve_threshold(threshold)
 
@@ -162,7 +162,7 @@ def get_routes(
     bbox = resolve_bbox(min_lon, min_lat, max_lon, max_lat)
     validate_bbox(bbox)
 
-    when = parse_time(time, DEFAULT_START)
+    when = parse_time(time, DEFAULT_TIME)
     mode = resolve_data_mode(data_mode)
     threat_threshold = resolve_threshold(threshold)
 
@@ -197,57 +197,9 @@ def simulate(request: SimRequest):
     step_hours = request.step_hours or config.simulate_step_hours
 
     try:
-        threats = compute_simulation(bbox, start, end, mode, config, threat_threshold, step_hours)
-
-        routes_features = []
-        current = start
-        while current <= end:
-            threats_t = compute_threats(bbox, current, mode, config, threat_threshold)
-            routes_t = plan_routes(
-                threats_t,
-                config,
-                top_n=config.routing_top_n,
-                drone_count=config.routing_drone_count,
-                speed_kmh=config.routing_speed_kmh,
-                range_km=config.routing_range_km,
-            )
-            timestamp = to_iso(current)
-            for feature in routes_t.get("features", []):
-                props = feature.get("properties", {})
-                props["timestamp"] = timestamp
-                feature["properties"] = props
-                routes_features.append(feature)
-            current = current + timedelta(hours=step_hours)
-
-        routes = {"type": "FeatureCollection", "features": routes_features}
-        return {"threats": threats, "routes": routes}
+        return compute_simulation(bbox, start, end, mode, config, threat_threshold, step_hours)
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
-
-
-# ── California landmarks for zone naming ────────────────────────────
-_LANDMARKS = [
-    ("Mendocino NF", 39.5, -122.9),
-    ("SCU Complex", 37.5, -121.5),
-    ("Diablo Range", 37.4, -121.5),
-    ("Santa Cruz Mtns", 37.1, -122.1),
-    ("LNU Complex", 38.8, -122.5),
-    ("Sacramento Valley", 38.6, -121.5),
-    ("Sierra Foothills", 38.4, -120.8),
-    ("Central Valley", 37.3, -120.5),
-    ("Sequoia NF", 36.4, -118.8),
-]
-
-
-def _nearest_zone(lat: float, lon: float) -> str:
-    best = _LANDMARKS[0][0]
-    best_dist = float("inf")
-    for name, la, lo in _LANDMARKS:
-        d = (la - lat) ** 2 + (lo - lon) ** 2
-        if d < best_dist:
-            best_dist = d
-            best = name
-    return best
 
 
 @app.get("/land-risk")
@@ -262,7 +214,7 @@ def get_land_risk(
     """Return severity grid as GeoJSON polygons classified by risk level."""
     bbox = resolve_bbox(min_lon, min_lat, max_lon, max_lat)
     validate_bbox(bbox)
-    when = parse_time(time, DEFAULT_START)
+    when = parse_time(time, DEFAULT_TIME)
     mode = resolve_data_mode(data_mode)
 
     try:
@@ -270,7 +222,7 @@ def get_land_risk(
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
 
-    # Compute all severity values first to determine percentile-based thresholds
+    # Levels are relative: percentiles of severity over the land in view
     res = grid.resolution_deg
     half = res / 2.0
     severity_grid = []
@@ -278,6 +230,9 @@ def get_land_risk(
     for r in range(grid.rows):
         row = []
         for c in range(grid.cols):
+            if not point_in_polygon(grid.lons[c], grid.lats[r], CALIFORNIA_LAND_POLYGON):
+                row.append(0.0)
+                continue
             if config.use_ml_model and ignition is not None:
                 s = (
                     config.fuel_layer_weight + config.atmospheric_layer_weight
@@ -313,7 +268,7 @@ def get_land_risk(
             elif severity >= p70:
                 level = "moderate"
             else:
-                level = "natural_fire_zone"
+                level = "elevated"
 
             lat = grid.lats[r]
             lon = grid.lons[c]
@@ -322,7 +277,7 @@ def get_land_risk(
                 "properties": {
                     "id": f"LR-r{r}c{c}",
                     "level": level,
-                    "name": _nearest_zone(lat, lon),
+                    "name": nearest_zone(lat, lon),
                     "severity": round(severity, 4),
                 },
                 "geometry": {
@@ -351,117 +306,55 @@ def get_storms(
     """Return active storm cells with CAPE and dry lightning probability."""
     bbox = resolve_bbox(min_lon, min_lat, max_lon, max_lat)
     validate_bbox(bbox)
-    when = parse_time(time, DEFAULT_START)
+    when = parse_time(time, DEFAULT_TIME)
 
-    try:
-        cells = get_real_storm_cells(bbox, when)
-    except FileNotFoundError:
-        cells = []
-    if not cells:
-        return []
-
-    *_, dry_probs = compute_layers(bbox, when, "hybrid", config)
-
-    return [
-        {
-            "cell_id": cell.id,
-            "center_lat": cell.center_lat,
-            "center_lon": cell.center_lon,
-            "radius_km": cell.radius_km,
-            "speed_kmh": cell.speed_kmh,
-            "bearing_deg": cell.bearing_deg,
-            "cape_max": cell.cape_max,
-            "dry_lightning_probability": dry_probs[cell.id],
-        }
-        for cell in cells
-    ]
+    *_, storm_cells, _, dry_probs = compute_layers(bbox, when, "hybrid", config)
+    return storm_summaries(storm_cells, dry_probs)
 
 
 # ── Model evaluation stats ──────────────────────────────────────────
-_MODEL_DIR = os.path.join(os.path.dirname(__file__), "..", "model", "evaluation")
-
-
-def _load_model_stats():
-    """Load model evaluation metrics from JSON files, with fallback defaults."""
-    stats = {
-        "accuracy24h": 92.6,
-        "falsePositive": 8.0,
-        "totalPredictions": 31922,
-        "lastTrained": "2020-08-20",
-        "dataPoints": "31.9K",
-        "version": "v1.0.0-xgb",
-    }
-
-    try:
-        report_path = os.path.join(_MODEL_DIR, "classification_report.json")
-        with open(report_path) as f:
-            report = json.load(f)
-        stats["accuracy24h"] = round(report.get("accuracy", 0.926) * 100, 1)
-    except (FileNotFoundError, json.JSONDecodeError, KeyError):
-        pass
-
-    try:
-        cm_path = os.path.join(_MODEL_DIR, "confusion_matrix.json")
-        with open(cm_path) as f:
-            cm = json.load(f)
-        matrix = cm.get("matrix", [[0, 0], [0, 0]])
-        tn, fp = matrix[0][0], matrix[0][1]
-        if tn + fp > 0:
-            stats["falsePositive"] = round(fp / (tn + fp) * 100, 1)
-    except (FileNotFoundError, json.JSONDecodeError, KeyError, IndexError):
-        pass
-
-    try:
-        cv_path = os.path.join(_MODEL_DIR, "cv_results.json")
-        with open(cv_path) as f:
-            cv = json.load(f)
-        stats["totalPredictions"] = cv.get("n_samples", 31922)
-        n = cv.get("n_samples", 31922)
-        stats["dataPoints"] = f"{n / 1000:.1f}K" if n < 1_000_000 else f"{n / 1_000_000:.1f}M"
-    except (FileNotFoundError, json.JSONDecodeError, KeyError):
-        pass
-
-    return stats
+_CV_RESULTS = Path(__file__).resolve().parent.parent / "model" / "evaluation" / "cv_results.json"
 
 
 @app.get("/model-stats")
 def model_stats():
-    return _load_model_stats()
+    """Cross-validated results of the saved ignition model (see model/evaluation/README.md)."""
+    cv = json.loads(_CV_RESULTS.read_text())
+    return {
+        "auc_pr": round(cv["aucpr_mean"], 3),
+        "auc_roc": round(cv["aucroc_mean"], 3),
+        "samples": cv["n_samples"],
+        "fire_samples": cv["n_positives"],
+    }
 
 
 # ── Agent endpoints ──────────────────────────────────────────────────
 from starlette.responses import StreamingResponse
-from app.agent import run_agent, build_context, trigger_to_message
+from app.agent import gather_state, run_agent, trigger_to_message
 
 
-async def _agent_sse_stream(message: str, context: str, trigger: str | None = None, data: dict | None = None):
+async def _agent_sse_stream(message: str, state: dict):
     """Async generator that yields SSE-formatted events."""
-    async for event in run_agent(message, context, trigger=trigger, data=data):
+    async for event in run_agent(message, state):
         yield f"data: {json.dumps(event)}\n\n"
 
 
-@app.post("/agent/chat")
-async def agent_chat(request: AgentChatRequest):
-    context = build_context(
-        map_focus={"lat": request.map_focus.lat, "lon": request.map_focus.lon, "zoom": request.map_focus.zoom},
-        config=config,
-    )
+def _agent_response(message: str, time: Optional[str], map_focus: Optional[dict]) -> StreamingResponse:
+    state = gather_state(parse_time(time, DEFAULT_TIME), config, map_focus)
     return StreamingResponse(
-        _agent_sse_stream(request.message, context),
+        _agent_sse_stream(message, state),
         media_type="text/event-stream",
         headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
     )
+
+
+@app.post("/agent/chat")
+def agent_chat(request: AgentChatRequest):
+    focus = {"lat": request.map_focus.lat, "lon": request.map_focus.lon, "zoom": request.map_focus.zoom}
+    return _agent_response(request.message, request.time, focus)
 
 
 @app.post("/agent/trigger")
-async def agent_trigger(request: AgentTriggerRequest):
+def agent_trigger(request: AgentTriggerRequest):
     message = trigger_to_message(request.trigger, request.data)
-    context = build_context(
-        map_focus=request.data.get("map_focus"),
-        config=config,
-    )
-    return StreamingResponse(
-        _agent_sse_stream(message, context, trigger=request.trigger, data=request.data),
-        media_type="text/event-stream",
-        headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
-    )
+    return _agent_response(message, request.data.get("timestamp"), request.data.get("map_focus"))

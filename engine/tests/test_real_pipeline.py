@@ -95,46 +95,21 @@ def test_threats_ml_mode_with_real_storms():
 
 
 # ----------------------------------------------------------------
-# Simulation: siege vs baseline
+# Simulation: storm days vs quiet days
 # ----------------------------------------------------------------
 
-def test_simulate_siege_vs_baseline():
-    """
-    The siege period (Aug 15-19) should produce more threats than
-    a baseline period (Aug 1-5).
-    """
-    config = _make_config(use_ml=False)
+def test_storm_days_produce_more_threats_than_quiet_days():
+    """August 16-17 had the storms; August 15 and 19 were mostly clear. All have recorded weather."""
+    def threat_count(day):
+        resp = asyncio.run(_post(
+            "/simulate",
+            {"start_time": f"2020-08-{day}T00:00:00Z", "end_time": f"2020-08-{day}T18:00:00Z"},
+            _make_config(use_ml=True),
+        ))
+        assert resp.status_code == 200
+        return len(resp.json()["threats"]["features"])
 
-    # Baseline simulation
-    resp_baseline = asyncio.run(_post(
-        "/simulate",
-        {
-            "start_time": "2020-08-01T00:00:00Z",
-            "end_time": "2020-08-05T00:00:00Z",
-            "threshold": 0.20,
-        },
-        config,
-    ))
-    assert resp_baseline.status_code == 200
-    baseline_threats = resp_baseline.json()["threats"]["features"]
-
-    # Siege simulation
-    resp_siege = asyncio.run(_post(
-        "/simulate",
-        {
-            "start_time": DEFAULT_START,
-            "end_time": DEFAULT_END,
-            "threshold": 0.20,
-        },
-        config,
-    ))
-    assert resp_siege.status_code == 200
-    siege_threats = resp_siege.json()["threats"]["features"]
-
-    assert len(siege_threats) >= len(baseline_threats), (
-        f"Expected more threats during siege ({len(siege_threats)}) "
-        f"than baseline ({len(baseline_threats)})"
-    )
+    assert min(threat_count(16), threat_count(17)) > 10 * max(threat_count(15), threat_count(19))
 
 
 # ----------------------------------------------------------------

@@ -3,11 +3,13 @@ from typing import Dict, List, Optional, Tuple
 
 from app.config import AppConfig
 from app.data import get_provider
+from app.data.fires import count_fire_detections
 from app.engine.atmospheric import score_atmospheric
 from app.engine.consequence import score_consequence
 from app.engine.collision import detect_collisions
 from app.engine.dry_lightning_classifier import classify_dry_lightning
 from app.engine.fuel import score_fuel
+from app.engine.routing import plan_routes
 from app.models import BBox, StormCell
 from app.utils.geo import Grid, generate_grid
 from app.utils.time import to_iso
@@ -130,14 +132,33 @@ def compute_threats(
     config: AppConfig,
     threshold: float,
 ) -> Dict:
-    grid, fuel_score, atmo_score, consequence_weight, storm_cells, ignition_score, dry_lightning_probs = compute_layers(
-        bbox, when, data_mode, config,
-    )
+    return _detect(compute_layers(bbox, when, data_mode, config), config, threshold)
+
+
+def _detect(layers: Tuple, config: AppConfig, threshold: float) -> Dict:
+    grid, fuel_score, atmo_score, consequence_weight, storm_cells, ignition_score, dry_lightning_probs = layers
     return detect_collisions(
         grid, fuel_score, atmo_score, consequence_weight, storm_cells,
         config, threshold, ignition_score=ignition_score,
         dry_lightning_probs=dry_lightning_probs,
     )
+
+
+def storm_summaries(storm_cells: List[StormCell], dry_lightning_probs: Dict[str, float]) -> List[Dict]:
+    """Storm cells in the shape the dashboard draws."""
+    return [
+        {
+            "cell_id": cell.id,
+            "center_lat": cell.center_lat,
+            "center_lon": cell.center_lon,
+            "radius_km": cell.radius_km,
+            "speed_kmh": cell.speed_kmh,
+            "bearing_deg": cell.bearing_deg,
+            "cape_max": cell.cape_max,
+            "dry_lightning_probability": dry_lightning_probs[cell.id],
+        }
+        for cell in storm_cells
+    ]
 
 
 def compute_simulation(
@@ -149,42 +170,51 @@ def compute_simulation(
     threshold: float,
     step_hours: int,
 ) -> Dict:
+    """
+    Run the pipeline at every step from start to end.
+
+    Every threat and route carries the timestamp of its step, so a cell under
+    threat at several steps appears once for each. `steps` has one entry per
+    step, including steps with no threats, with that step's storms and the
+    satellite fire detections counted since the start.
+    """
     if end < start:
         raise ValueError("end_time must be after start_time")
     if step_hours <= 0:
         raise ValueError("step_hours must be positive")
 
-    features_by_cell: Dict[str, Dict] = {}
+    threats: List[Dict] = []
+    routes: List[Dict] = []
+    steps: List[Dict] = []
     current = start
     while current <= end:
-        collection = compute_threats(bbox, current, data_mode, config, threshold)
         timestamp = to_iso(current)
+        layers = compute_layers(bbox, current, data_mode, config)
+        step_threats = _detect(layers, config, threshold)
+        step_routes = plan_routes(
+            step_threats,
+            config,
+            top_n=config.routing_top_n,
+            drone_count=config.routing_drone_count,
+            speed_kmh=config.routing_speed_kmh,
+            range_km=config.routing_range_km,
+        )
+        for collection, collected in ((step_threats, threats), (step_routes, routes)):
+            for feature in collection["features"]:
+                feature["properties"]["timestamp"] = timestamp
+                collected.append(feature)
 
-        for feature in collection.get("features", []):
-            props = feature.get("properties", {})
-            props["timestamp"] = timestamp
-            feature["properties"] = props
-
-            cell_id = props.get("cell_id")
-            if not cell_id:
-                continue
-
-            existing = features_by_cell.get(cell_id)
-            if existing is None:
-                features_by_cell[cell_id] = feature
-                continue
-
-            new_score = props.get("priority_score", 0.0)
-            old_score = existing.get("properties", {}).get("priority_score", 0.0)
-            if new_score > old_score:
-                features_by_cell[cell_id] = feature
-            elif new_score == old_score:
-                old_ts = existing.get("properties", {}).get("timestamp", "")
-                if timestamp < old_ts:
-                    features_by_cell[cell_id] = feature
-
+        *_, storm_cells, _, dry_lightning_probs = layers
+        steps.append({
+            "timestamp": timestamp,
+            "storms": storm_summaries(storm_cells, dry_lightning_probs),
+            "fires_detected": count_fire_detections(bbox, start, current),
+        })
         current = current + timedelta(hours=step_hours)
 
-    features = list(features_by_cell.values())
-    features.sort(key=lambda f: f.get("properties", {}).get("priority_score", 0.0), reverse=True)
-    return {"type": "FeatureCollection", "features": features}
+    threats.sort(key=lambda f: f["properties"]["priority_score"], reverse=True)
+    return {
+        "threats": {"type": "FeatureCollection", "features": threats},
+        "routes": {"type": "FeatureCollection", "features": routes},
+        "steps": steps,
+    }
