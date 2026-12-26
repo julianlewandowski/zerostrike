@@ -305,9 +305,41 @@
   font-family: 'JetBrains Mono', monospace;
   transition: all 0.15s;
 }
+.zs-label-btn.zs-active {
+  color: #f97316;
+  border-color: rgba(249, 115, 22, 0.5);
+  background: rgba(249, 115, 22, 0.12);
+}
 .zs-label-btn:hover {
   color: #f97316;
   border-color: rgba(249, 115, 22, 0.4);
+}
+
+.zs-radar-attrib {
+  position: absolute;
+  bottom: 46px;
+  right: 10px;
+  z-index: 20;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 4px 8px;
+  background: rgba(5, 5, 5, 0.6);
+  backdrop-filter: blur(12px);
+  -webkit-backdrop-filter: blur(12px);
+  border: 1px solid rgba(249, 115, 22, 0.16);
+  font-size: 8px;
+  font-weight: 600;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  color: rgba(200, 205, 214, 0.55);
+}
+.zs-radar-attrib a {
+  color: rgba(249, 115, 22, 0.85);
+  text-decoration: none;
+}
+.zs-radar-attrib a:hover {
+  text-decoration: underline;
 }
 
 /* ── Agent sidebar ──────────────────────────────────────────────────── */
@@ -571,3 +603,102 @@
 .mapboxgl-ctrl-group button:last-child { border-bottom: none !important; }
 .mapboxgl-ctrl-icon { filter: invert(60%) sepia(80%) saturate(400%) hue-rotate(340deg) !important; }
 .mapboxgl-ctrl-group button:hover { background: rgba(249, 115, 22, 0.08) !important; }
+
+/* ── Search dropdown ───────────────────────────────────────────────── */
+.zs-search-dropdown {
+  position: absolute;
+  top: 100%;
+  left: 0;
+  right: 0;
+  margin-top: 2px;
+  background: rgba(5, 5, 5, 0.95);
+  backdrop-filter: blur(14px);
+  -webkit-backdrop-filter: blur(14px);
+  border: 1px solid rgba(249, 115, 22, 0.25);
+  z-index: 100;
+  max-height: 200px;
+  overflow-y: auto;
+}
+.zs-search-dropdown-item {
+  padding: 6px 12px;
+  font-size: 10px;
+  color: #c8cdd6;
+  letter-spacing: 0.04em;
+  border-bottom: 1px solid rgba(249, 115, 22, 0.08);
+  transition: background 0.1s, color 0.1s;
+  font-family: 'JetBrains Mono', monospace;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.zs-search-dropdown-item:hover {
+  background: rgba(249, 115, 22, 0.12);
+  color: #f97316;
+}
+.zs-search-dropdown-item:last-child {
+  border-bottom: none;
+}
+
+/* ── Threat info panel ─────────────────────────────────────────────── */
+.zs-info-panel {
+  position: absolute;
+  bottom: 60px;
+  left: 58px;
+  z-index: 25;
+  width: 280px;
+  background: rgba(5, 5, 5, 0.92);
+  backdrop-filter: blur(16px);
+  -webkit-backdrop-filter: blur(16px);
+  border: 1px solid rgba(249, 115, 22, 0.25);
+  padding: 0;
+  pointer-events: auto;
+  animation: zs-panel-in 0.25s ease-out forwards;
+}
+.zs-info-panel::before {
+  content: '';
+  position: absolute;
+  top: -1px; left: -1px;
+  width: 7px; height: 7px;
+  border-top: 2px solid #f97316;
+  border-left: 2px solid #f97316;
+}
+.zs-info-panel::after {
+  content: '';
+  position: absolute;
+  bottom: -1px; right: -1px;
+  width: 7px; height: 7px;
+  border-bottom: 2px solid #f97316;
+  border-right: 2px solid #f97316;
+}
+@keyframes zs-panel-in {
+  from { opacity: 0; transform: translateY(8px); }
+  to   { opacity: 1; transform: translateY(0); }
+}
+
+/* ── Agent feed entry fade-in ──────────────────────────────────────── */
+@keyframes zs-feed-in {
+  from { opacity: 0; transform: translateY(4px); }
+  to   { opacity: 1; transform: translateY(0); }
+}
+.zs-feed-entry {
+  animation: zs-feed-in 0.2s ease-out forwards;
+}
+
+/* ── Storm cell pulse ring ─────────────────────────────────────────── */
+@keyframes zs-storm-pulse {
+  0%   { opacity: 0.7; }
+  50%  { opacity: 0.3; }
+  100% { opacity: 0.7; }
+}
+
+/* ── Drone route animation line ────────────────────────────────────── */
+@keyframes zs-route-dash {
+  from { stroke-dashoffset: 20; }
+  to   { stroke-dashoffset: 0; }
+}
+
+/* ── Arrival flash ─────────────────────────────────────────────────── */
+@keyframes zs-arrival-flash {
+  0%, 100% { opacity: 0.6; }
+  50%      { opacity: 1; }
+}

@@ -21,8 +21,6 @@ export default function Landing() {
 
           <h1 className="landing-wordmark">ZEROSTRIKE</h1>
 
-          <div className="landing-tagline">The Palantir for Wildfires</div>
-
           <p className="landing-desc">
             We prevent wildfires by stopping dry lightning strikes with a prediction model and agent orchestration layer that deploys autonomous cloud seeding drones.
           </p>

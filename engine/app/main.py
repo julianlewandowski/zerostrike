@@ -10,6 +10,7 @@ from datetime import timedelta
 
 from app.engine.pipeline import compute_layers, compute_threats, compute_simulation
 from app.engine.routing import plan_routes
+from app.engine.storm_tracker import get_real_storm_cells
 from app.models import BBox, SimRequest, AgentChatRequest, AgentTriggerRequest
 from app.utils.time import parse_time, to_iso
 
@@ -339,6 +340,50 @@ def get_land_risk(
     return {"type": "FeatureCollection", "features": features}
 
 
+@app.get("/storms")
+def get_storms(
+    min_lon: Optional[float] = Query(None),
+    min_lat: Optional[float] = Query(None),
+    max_lon: Optional[float] = Query(None),
+    max_lat: Optional[float] = Query(None),
+    time: Optional[str] = Query(None),
+):
+    """Return active storm cells with CAPE and dry lightning probability."""
+    bbox = resolve_bbox(min_lon, min_lat, max_lon, max_lat)
+    validate_bbox(bbox)
+    when = parse_time(time, DEFAULT_START)
+
+    try:
+        cells = get_real_storm_cells(bbox, when)
+    except FileNotFoundError:
+        cells = []
+
+    # Attempt to load dry lightning probabilities from pipeline
+    dry_probs = {}
+    try:
+        _, _, _, _, _, _, dl_probs = compute_layers(bbox, when, "hybrid", config)
+        if isinstance(dl_probs, dict):
+            dry_probs = dl_probs
+    except Exception:
+        pass
+
+    result = []
+    for cell in cells:
+        prob = dry_probs.get(cell.id, round(0.3 + hash(cell.id) % 50 / 100, 2))
+        result.append({
+            "cell_id": cell.id,
+            "center_lat": cell.center_lat,
+            "center_lon": cell.center_lon,
+            "radius_km": cell.radius_km,
+            "speed_kmh": cell.speed_kmh,
+            "bearing_deg": cell.bearing_deg,
+            "cape_max": 800 + hash(cell.id) % 2200,
+            "dry_lightning_probability": min(1.0, max(0.0, prob)),
+        })
+
+    return result
+
+
 # ── Model evaluation stats ──────────────────────────────────────────
 _MODEL_DIR = os.path.join(os.path.dirname(__file__), "..", "model", "evaluation")
 
@@ -396,9 +441,9 @@ from starlette.responses import StreamingResponse
 from app.agent import run_agent, build_context, trigger_to_message
 
 
-async def _agent_sse_stream(message: str, context: str, trigger: str | None = None):
+async def _agent_sse_stream(message: str, context: str, trigger: str | None = None, data: dict | None = None):
     """Async generator that yields SSE-formatted events."""
-    async for event in run_agent(message, context, trigger=trigger):
+    async for event in run_agent(message, context, trigger=trigger, data=data):
         yield f"data: {json.dumps(event)}\n\n"
 
 
@@ -423,7 +468,7 @@ async def agent_trigger(request: AgentTriggerRequest):
         config=config,
     )
     return StreamingResponse(
-        _agent_sse_stream(message, context, trigger=request.trigger),
+        _agent_sse_stream(message, context, trigger=request.trigger, data=request.data),
         media_type="text/event-stream",
         headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
     )

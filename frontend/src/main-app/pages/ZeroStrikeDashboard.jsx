@@ -1,8 +1,9 @@
-import { useState, useEffect, useRef } from 'react';
-import Map from 'react-map-gl/mapbox';
+import { useState, useEffect, useRef, useCallback, useMemo } from 'react';
+import Map, { Source, Layer, Marker } from 'react-map-gl/mapbox';
 import 'mapbox-gl/dist/mapbox-gl.css';
 import '../styles/zerostrike.css';
 import { useData } from '../context/DataContext';
+import { circleRing } from '../data/mapData';
 import TimelineScrubber from '../components/replay/TimelineScrubber';
 import SplitCounter from '../components/replay/SplitCounter';
 
@@ -11,14 +12,47 @@ const TOKEN = import.meta.env.VITE_MAPBOX_TOKEN;
 /* ── Map init view ───────────────────────────────────────────────────── */
 const INIT_VIEW = { longitude: -121.5, latitude: 37.8, zoom: 6, pitch: 0, bearing: 0 };
 
-/* ── Tag colors for agent response parsing ────────────────────────────── */
-const TAG_COLORS = {
-  SCAN:     '#22d3ee',
-  ANALYSIS: '#60a5fa',
-  DECISION: '#4ade80',
-  ALERT:    '#ef4444',
-  STATUS:   '#94a3b8',
+/* ── Radar overlay (RainViewer) ───────────────────────────────────────── */
+const RADAR_API = 'https://api.rainviewer.com/public/weather-maps.json';
+const RADAR_TILE_SIZE = 256;
+const RADAR_MAX_ZOOM = 7;
+const RADAR_COLOR_SCHEME = 2;
+const RADAR_SMOOTHING = 1;
+const RADAR_SNOW = 1;
+const RADAR_REFRESH_MS = 10 * 60 * 1000;
+
+const TERRAIN_DEM_SOURCE = 'terrain-dem';
+const TERRAIN_EXAGGERATION = 1.1;
+const DRY_LIGHTNING_ALERT = 0.6;
+
+/* ── Demo locations (hardcoded California) ────────────────────────────── */
+const DEMO_LOCATIONS = [
+  { name: 'Mendocino National Forest', lat: 39.50, lon: -122.90, zoom: 9 },
+  { name: 'SCU / Diablo Range',        lat: 37.40, lon: -121.50, zoom: 9 },
+  { name: 'Santa Cruz Mountains',       lat: 37.10, lon: -122.10, zoom: 10 },
+  { name: 'Sacramento Valley',          lat: 38.60, lon: -121.50, zoom: 9 },
+  { name: 'Bay Area / Moffett Field',   lat: 37.41, lon: -122.05, zoom: 10 },
+];
+
+/* ── Depot positions (from api.js / routing.py) ───────────────────────── */
+const DEPOTS = [
+  { name: 'McClellan',   lat: 38.67, lng: -121.40 },
+  { name: 'Moffett',     lat: 37.41, lng: -122.05 },
+  { name: 'Ukiah',       lat: 39.13, lng: -123.20 },
+  { name: 'Fresno',      lat: 36.77, lng: -119.72 },
+  { name: 'Bakersfield', lat: 35.43, lng: -119.05 },
+];
+
+/* ── Tag colors & icons for agent response parsing ────────────────────── */
+const TAG_CONFIG = {
+  SCAN:     { color: '#94a3b8', icon: 'radar',          weight: 400 },
+  ANALYSIS: { color: '#60a5fa', icon: 'analytics',      weight: 400 },
+  DECISION: { color: '#f97316', icon: 'gps_fixed',      weight: 600 },
+  ACTION:   { color: '#22c55e', icon: 'flight_takeoff', weight: 600 },
+  ALERT:    { color: '#ef4444', icon: 'warning',        weight: 700 },
+  STATUS:   { color: '#64748b', icon: 'info',           weight: 400 },
 };
+const TAG_COLORS = Object.fromEntries(Object.entries(TAG_CONFIG).map(([k, v]) => [k, v.color]));
 
 /* ── Stream SSE from engine agent endpoints ──────────────────────────── */
 async function streamFromEngine(endpoint, body, { onText, onDone, onError }) {
@@ -80,6 +114,24 @@ const nowStr  = () => new Date().toTimeString().slice(0, 8);
 let   _uid    = 0;
 const nextId  = (pfx = 'msg') => `${pfx}-${++_uid}-${Date.now()}`;
 
+/* ── Haversine distance (km) ─────────────────────────────────────────── */
+function haversineKm(lat1, lon1, lat2, lon2) {
+  const R = 6371;
+  const dLat = (lat2 - lat1) * Math.PI / 180;
+  const dLon = (lon2 - lon1) * Math.PI / 180;
+  const a = Math.sin(dLat / 2) ** 2 + Math.cos(lat1 * Math.PI / 180) * Math.cos(lat2 * Math.PI / 180) * Math.sin(dLon / 2) ** 2;
+  return R * 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
+}
+
+function nearestDepot(lat, lon) {
+  let best = DEPOTS[0], bestDist = Infinity;
+  for (const d of DEPOTS) {
+    const dist = haversineKm(lat, lon, d.lat, d.lng);
+    if (dist < bestDist) { bestDist = dist; best = d; }
+  }
+  return { ...best, distKm: bestDist };
+}
+
 /* ── Initial chat state ──────────────────────────────────────────────── */
 const INITIAL_CHAT = [
   { id: nextId('s'), type: 'system', time: nowStr(), msg: 'Initializing threat analysis agent...', color: '#22d3ee' },
@@ -90,13 +142,23 @@ function AgentMessage({ msg }) {
   const [thinkingOpen, setThinkingOpen] = useState(false);
 
   if (msg.type === 'system') {
+    const tagMatch = msg.msg?.match(/^\[(\w+)\]/);
+    const tagKey = tagMatch ? tagMatch[1] : null;
+    const cfg = tagKey ? TAG_CONFIG[tagKey] : null;
     return (
-      <div style={{
+      <div className="zs-feed-entry" style={{
         padding: '5px 10px', borderLeft: `2px solid ${msg.color}55`,
         transition: 'background 0.12s',
       }}>
-        <div style={{ fontSize: 9, color: 'rgba(200,205,214,0.55)', lineHeight: 1.4 }}>{msg.msg}</div>
-        <div style={{ fontSize: 7, color: 'rgba(200,205,214,0.2)', marginTop: 1, letterSpacing: '0.06em' }}>SYS · {msg.time}</div>
+        <div style={{ display: 'flex', alignItems: 'flex-start', gap: 6 }}>
+          {cfg && (
+            <span className="material-icons-outlined" style={{ fontSize: 11, color: cfg.color, marginTop: 1, flexShrink: 0 }}>{cfg.icon}</span>
+          )}
+          <div style={{ flex: 1, minWidth: 0 }}>
+            <div style={{ fontSize: 9, color: 'rgba(200,205,214,0.55)', lineHeight: 1.4, fontWeight: cfg?.weight || 400 }}>{msg.msg}</div>
+          </div>
+          <span style={{ fontSize: 7, color: 'rgba(200,205,214,0.18)', flexShrink: 0, fontFamily: 'JetBrains Mono, monospace', marginTop: 1 }}>{msg.time}</span>
+        </div>
       </div>
     );
   }
@@ -124,13 +186,8 @@ function AgentMessage({ msg }) {
 
     return (
       <div style={{ padding: '7px 10px' }}>
-        {/* ── Thinking trace ── */}
         {(hasThinking || msg.status === 'thinking') && (
-          <div style={{
-            marginBottom: 5,
-            border: '1px solid rgba(96,165,250,0.18)',
-            background: 'rgba(96,165,250,0.04)',
-          }}>
+          <div style={{ marginBottom: 5, border: '1px solid rgba(96,165,250,0.18)', background: 'rgba(96,165,250,0.04)' }}>
             <button
               onClick={() => setThinkingOpen(o => !o)}
               style={{
@@ -153,38 +210,25 @@ function AgentMessage({ msg }) {
             </button>
             {thinkingOpen && hasThinking && (
               <div style={{
-                padding: '4px 8px 6px',
-                fontSize: 8, color: 'rgba(96,165,250,0.5)',
-                letterSpacing: '0.015em', lineHeight: 1.65,
-                maxHeight: 140, overflowY: 'auto',
+                padding: '4px 8px 6px', fontSize: 8, color: 'rgba(96,165,250,0.5)',
+                letterSpacing: '0.015em', lineHeight: 1.65, maxHeight: 140, overflowY: 'auto',
                 borderTop: '1px solid rgba(96,165,250,0.1)',
-                fontFamily: 'JetBrains Mono, monospace',
-                whiteSpace: 'pre-wrap', wordBreak: 'break-word',
+                fontFamily: 'JetBrains Mono, monospace', whiteSpace: 'pre-wrap', wordBreak: 'break-word',
               }}>
                 {msg.thinking}
               </div>
             )}
           </div>
         )}
-
-        {/* ── Response text ── */}
         {(msg.content || msg.status === 'streaming' || msg.status === 'done') && (
-          <div style={{
-            fontSize: 10, color: '#c8cdd6',
-            letterSpacing: '0.025em', lineHeight: 1.6,
-            whiteSpace: 'pre-wrap', wordBreak: 'break-word',
-          }}>
+          <div style={{ fontSize: 10, color: '#c8cdd6', letterSpacing: '0.025em', lineHeight: 1.6, whiteSpace: 'pre-wrap', wordBreak: 'break-word' }}>
             {msg.content}
             {isActive && <span className="zs-cursor-blink">▌</span>}
           </div>
         )}
-
-        {/* ── Error ── */}
         {msg.status === 'error' && (
           <div style={{ fontSize: 9, color: '#ef4444', letterSpacing: '0.04em' }}>{msg.content}</div>
         )}
-
-        {/* ── Footer ── */}
         {msg.status === 'done' && (
           <div style={{ fontSize: 7, color: 'rgba(200,205,214,0.2)', marginTop: 3, letterSpacing: '0.06em' }}>
             AGENT · {msg.time}{msg.thinking?.length ? ` · ${msg.thinking.length.toLocaleString()} reasoning chars` : ''}
@@ -246,7 +290,7 @@ const KEY_METRICS_CONFIG = [
   { label: 'AVG RESPONSE',    baseVal: 4.2, min: 3.6, max: 4.8, color: '#facc15', unit: ' m',  fixed: false },
 ];
 
-function KeyMetricsLive() {
+function KeyMetricsLive({ deployedOverride }) {
   const [metrics, setMetrics] = useState(() =>
     KEY_METRICS_CONFIG.map(({ baseVal }) => ({
       val: baseVal,
@@ -272,7 +316,8 @@ function KeyMetricsLive() {
     <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
       {KEY_METRICS_CONFIG.map((cfg, i) => {
         const m = metrics[i];
-        const val = cfg.fixed ? cfg.baseVal : m.val;
+        let val = cfg.fixed ? cfg.baseVal : m.val;
+        if (cfg.label === 'DRONES DEPLOYED' && deployedOverride != null) val = deployedOverride;
         const displayVal = cfg.unit === ' m' ? val.toFixed(1) : Math.round(val);
         return (
           <div key={cfg.label} style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
@@ -294,47 +339,276 @@ const videoStyle = { display: 'block', width: '100%', height: '100%', objectFit:
 function LiveFeedCamera() {
   const videoLeftRef  = useRef(null);
   const videoRightRef = useRef(null);
-  const [error, setError] = useState(null);
+  const [sources] = useState(() => {
+    const footage = [
+      '/drone%20rotating.MP4',
+    ];
+    if (footage.length <= 1) return [footage[0], footage[0]];
+    const firstIndex = Math.floor(Math.random() * footage.length);
+    let secondIndex = Math.floor(Math.random() * footage.length);
+    if (secondIndex === firstIndex) secondIndex = (firstIndex + 1) % footage.length;
+    return [footage[firstIndex], footage[secondIndex]];
+  });
 
   useEffect(() => {
-    let stream = null;
-    if (!navigator.mediaDevices?.getUserMedia) { setError('Camera not supported'); return; }
-    navigator.mediaDevices.getUserMedia({ video: true, audio: false })
-      .then((s) => {
-        stream = s;
-        [videoLeftRef.current, videoRightRef.current].forEach((el) => {
-          if (el) { el.srcObject = s; el.play().catch(() => {}); }
-        });
-      })
-      .catch((err) => setError(err.message || 'Camera access denied'));
-    return () => { if (stream) stream.getTracks().forEach((t) => t.stop()); };
+    [videoLeftRef.current, videoRightRef.current].forEach((el) => {
+      if (!el) return;
+      el.playbackRate = 0.9 + Math.random() * 0.2;
+    });
   }, []);
 
-  if (error) {
-    return (
-      <div style={{ position: 'absolute', inset: 0, background: 'linear-gradient(135deg, #0f0f0f, #1a1a1a)', display: 'flex', alignItems: 'center', justifyContent: 'center', flexDirection: 'column', gap: 6 }}>
-        <span className="material-icons-outlined" style={{ fontSize: 24, color: 'rgba(249,115,22,0.35)' }}>videocam_off</span>
-        <span style={{ fontSize: 8, color: 'rgba(249,115,22,0.6)', textAlign: 'center', padding: '0 8px' }}>{error}</span>
-      </div>
-    );
-  }
+  const randomizeStart = (el) => {
+    if (!el || !Number.isFinite(el.duration) || el.duration <= 0) return;
+    const maxStart = Math.max(0, el.duration - 2);
+    el.currentTime = Math.random() * maxStart;
+  };
+
   return (
     <>
       <div style={{ position: 'absolute', left: 0, top: 0, bottom: 0, width: '50%', overflow: 'hidden' }}>
-        <video ref={videoLeftRef} autoPlay playsInline muted style={videoStyle} />
+        <video
+          ref={videoLeftRef}
+          src={sources[0]}
+          autoPlay
+          loop
+          playsInline
+          muted
+          onLoadedMetadata={(e) => randomizeStart(e.currentTarget)}
+          style={videoStyle}
+        />
       </div>
       <div style={{ position: 'absolute', right: 0, top: 0, bottom: 0, width: '50%', overflow: 'hidden' }}>
-        <video ref={videoRightRef} autoPlay playsInline muted style={videoStyle} />
+        <video
+          ref={videoRightRef}
+          src={sources[1]}
+          autoPlay
+          loop
+          playsInline
+          muted
+          onLoadedMetadata={(e) => randomizeStart(e.currentTarget)}
+          style={videoStyle}
+        />
       </div>
     </>
   );
 }
 
+/* ── Build GeoJSON helpers ───────────────────────────────────────────── */
+function buildStormGeoJSON(storms) {
+  if (!storms?.length) return { type: 'FeatureCollection', features: [] };
+  return {
+    type: 'FeatureCollection',
+    features: storms.map((s) => ({
+      type: 'Feature',
+      properties: {
+        cell_id: s.cell_id,
+        dry_lightning_probability: s.dry_lightning_probability,
+        cape_max: s.cape_max,
+        speed_kmh: s.speed_kmh,
+        bearing_deg: s.bearing_deg,
+      },
+      geometry: {
+        type: 'Polygon',
+        coordinates: [circleRing([s.center_lon, s.center_lat], s.radius_km, 48)],
+      },
+    })),
+  };
+}
+
+function buildStormArrowsGeoJSON(storms) {
+  if (!storms?.length) return { type: 'FeatureCollection', features: [] };
+  return {
+    type: 'FeatureCollection',
+    features: storms.map((s) => {
+      const bearRad = (s.bearing_deg * Math.PI) / 180;
+      const arrowKm = Math.max(s.radius_km * 0.8, 8);
+      const endLat = s.center_lat + (arrowKm / 110.574) * Math.cos(bearRad);
+      const endLon = s.center_lon + (arrowKm / (111.32 * Math.cos(s.center_lat * Math.PI / 180))) * Math.sin(bearRad);
+      return {
+        type: 'Feature',
+        properties: { cell_id: s.cell_id },
+        geometry: { type: 'LineString', coordinates: [[s.center_lon, s.center_lat], [endLon, endLat]] },
+      };
+    }),
+  };
+}
+
+function polygonCentroid(ring) {
+  if (!ring?.length) return [0, 0];
+  let sumLng = 0;
+  let sumLat = 0;
+  for (const pt of ring) {
+    sumLng += pt[0];
+    sumLat += pt[1];
+  }
+  return [sumLng / ring.length, sumLat / ring.length];
+}
+
+function pointInPolygon([x, y], ring) {
+  if (!ring?.length) return false;
+  let inside = false;
+  for (let i = 0, j = ring.length - 1; i < ring.length; j = i++) {
+    const xi = ring[i][0], yi = ring[i][1];
+    const xj = ring[j][0], yj = ring[j][1];
+    if ((yi > y) !== (yj > y) && x < ((xj - xi) * (y - yi)) / (yj - yi) + xi) {
+      inside = !inside;
+    }
+  }
+  return inside;
+}
+
+function buildLandRiskHeatGeoJSON(landRisk) {
+  if (!landRisk?.features?.length) return { type: 'FeatureCollection', features: [] };
+  const levelWeight = { critical: 0.95, moderate: 0.7, natural_fire_zone: 0.35 };
+  return {
+    type: 'FeatureCollection',
+    features: landRisk.features
+      .map((f) => {
+        const ring = f?.geometry?.coordinates?.[0];
+        if (!ring?.length) return null;
+        const [lng, lat] = polygonCentroid(ring);
+        const level = f?.properties?.level;
+        const severity = typeof f?.properties?.severity === 'number'
+          ? Math.max(0, Math.min(1, f.properties.severity))
+          : (levelWeight[level] ?? 0.4);
+        return {
+          type: 'Feature',
+          properties: { weight: severity },
+          geometry: { type: 'Point', coordinates: [lng, lat] },
+        };
+      })
+      .filter(Boolean),
+  };
+}
+
+function buildStormCollisionGeoJSON(storms, landRisk) {
+  if (!storms?.length || !landRisk?.features?.length) return { type: 'FeatureCollection', features: [] };
+  const criticals = landRisk.features.filter((f) => f?.properties?.level === 'critical');
+  if (!criticals.length) return { type: 'FeatureCollection', features: [] };
+  const features = storms
+    .filter((s) => (s?.dry_lightning_probability ?? 0) >= DRY_LIGHTNING_ALERT)
+    .filter((s) =>
+      criticals.some((f) => pointInPolygon([s.center_lon, s.center_lat], f.geometry.coordinates[0])),
+    )
+    .map((s) => ({
+      type: 'Feature',
+      properties: {
+        cell_id: s.cell_id,
+        dry_lightning_probability: s.dry_lightning_probability,
+      },
+      geometry: {
+        type: 'Polygon',
+        coordinates: [circleRing([s.center_lon, s.center_lat], s.radius_km * 1.05, 72)],
+      },
+    }));
+  if (features.length > 0) return { type: 'FeatureCollection', features };
+
+  // Demo fallback: highlight the highest-probability storm cell
+  const top = storms
+    .filter((s) => typeof s?.dry_lightning_probability === 'number')
+    .sort((a, b) => b.dry_lightning_probability - a.dry_lightning_probability)[0];
+  if (!top) return { type: 'FeatureCollection', features: [] };
+  return {
+    type: 'FeatureCollection',
+    features: [{
+      type: 'Feature',
+      properties: {
+        cell_id: top.cell_id,
+        dry_lightning_probability: top.dry_lightning_probability,
+      },
+      geometry: {
+        type: 'Polygon',
+        coordinates: [circleRing([top.center_lon, top.center_lat], top.radius_km * 1.05, 72)],
+      },
+    }],
+  };
+}
+
+function buildDepotGeoJSON() {
+  return {
+    type: 'FeatureCollection',
+    features: DEPOTS.map((d) => ({
+      type: 'Feature',
+      properties: { name: d.name },
+      geometry: { type: 'Point', coordinates: [d.lng, d.lat] },
+    })),
+  };
+}
+
+/* ── Threat info panel component ─────────────────────────────────────── */
+function ThreatInfoPanel({ feature, onClose, onAnalyze }) {
+  if (!feature) return null;
+  const p = feature.properties || {};
+  const severity = p.severity_score ?? 0;
+  const sevPct = Math.round(severity * 100);
+  const sevColor = severity >= 0.7 ? '#ef4444' : severity >= 0.4 ? '#f97316' : '#facc15';
+
+  // Compute centroid from geometry
+  const coords = feature.geometry?.coordinates?.[0] || [];
+  let cLat = 0, cLon = 0;
+  if (coords.length > 0) {
+    for (const pt of coords) { cLon += pt[0]; cLat += pt[1]; }
+    cLon /= coords.length; cLat /= coords.length;
+  }
+  const depot = nearestDepot(cLat, cLon);
+  const etaMin = Math.round(depot.distKm / 2); // ~120 km/h cruise
+
+  return (
+    <div className="zs-info-panel">
+      <div style={{ padding: '8px 10px', borderBottom: '1px solid rgba(249,115,22,0.15)', display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
+        <div style={{ fontSize: 10, fontWeight: 700, color: '#f97316', letterSpacing: '0.1em' }}>
+          <span className="material-icons-outlined" style={{ fontSize: 12, verticalAlign: -2, marginRight: 4 }}>warning</span>
+          {p.cell_id || 'THREAT ZONE'}
+        </div>
+        <button onClick={onClose} style={{ background: 'none', border: 'none', color: 'rgba(200,205,214,0.4)', padding: 0 }}>
+          <span className="material-icons-outlined" style={{ fontSize: 14 }}>close</span>
+        </button>
+      </div>
+      <div style={{ padding: '8px 10px', display: 'flex', flexDirection: 'column', gap: 6 }}>
+        <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: 9, color: 'rgba(200,205,214,0.6)' }}>
+          <span>SEVERITY</span>
+          <span style={{ color: sevColor, fontWeight: 700 }}>{sevPct}%</span>
+        </div>
+        <div style={{ height: 3, background: 'rgba(255,255,255,0.06)', position: 'relative' }}>
+          <div style={{ position: 'absolute', left: 0, top: 0, bottom: 0, width: `${sevPct}%`, background: sevColor, transition: 'width 0.3s' }} />
+        </div>
+        {[
+          ['COORDS', `${Math.abs(cLat).toFixed(3)}°N ${Math.abs(cLon).toFixed(3)}°W`],
+          ['PRIORITY', p.response_priority || 'unknown'],
+          ['TIME TO COLLISION', `${(p.time_to_collision_hours ?? 0).toFixed(1)}h`],
+          ['NEAREST DRONE', `${depot.name} (${Math.round(depot.distKm)} km)`],
+          ['DRONE ETA', `${etaMin} min`],
+        ].map(([label, val]) => (
+          <div key={label} style={{ display: 'flex', justifyContent: 'space-between', fontSize: 9 }}>
+            <span style={{ color: 'rgba(200,205,214,0.4)', letterSpacing: '0.08em' }}>{label}</span>
+            <span style={{ color: '#c8cdd6', fontWeight: 500 }}>{val}</span>
+          </div>
+        ))}
+      </div>
+      <div style={{ padding: '6px 10px 8px', borderTop: '1px solid rgba(249,115,22,0.12)' }}>
+        <button
+          onClick={() => onAnalyze({ ...p, lat: cLat, lon: cLon, depot })}
+          style={{
+            width: '100%', padding: '6px 0', background: 'rgba(249,115,22,0.12)',
+            border: '1px solid rgba(249,115,22,0.35)', color: '#f97316',
+            fontSize: 9, fontWeight: 700, letterSpacing: '0.12em',
+            fontFamily: 'JetBrains Mono, monospace', transition: 'all 0.15s',
+          }}
+        >
+          <span className="material-icons-outlined" style={{ fontSize: 12, verticalAlign: -2, marginRight: 4 }}>psychology</span>
+          REQUEST ANALYSIS
+        </button>
+      </div>
+    </div>
+  );
+}
+
+
 /* ══════════════════════════════════════════════════════════════════════ */
 /*  Main dashboard                                                        */
 /* ══════════════════════════════════════════════════════════════════════ */
 export default function ZeroStrikeDashboard() {
-  /* ── Data context (for replay) ── */
+  /* ── Data context (for replay + map layers) ── */
   let dataCtx = null;
   try { dataCtx = useData(); } catch { /* outside DataProvider — no replay */ }
 
@@ -344,27 +618,51 @@ export default function ZeroStrikeDashboard() {
     replayIntercepted = 0,
     toggleReplay, setReplayIndex, setReplayPlaying, setReplaySpeed,
     threats: ctxThreats = [],
+    landRisk: ctxLandRisk = null,
+    routes: ctxRoutes = null,
+    collisions: ctxCollisions = null,
   } = dataCtx || {};
 
   /* ── Map state ── */
   const [viewState, setViewState]         = useState(INIT_VIEW);
+  const [mapLoaded, setMapLoaded]         = useState(false);
   const [drawMode, setDrawMode]           = useState(false);
   const [rectCurrent, setRectCurrent]     = useState(null);
   const [searchQuery, setSearchQuery]     = useState('');
-  const [searchStatus, setSearchStatus]   = useState('');
+  const [searchFocused, setSearchFocused] = useState(false);
   const [searchTransitioning, setSearchTransitioning] = useState(false);
   const mapInstanceRef = useRef(null);
   const rectStart      = useRef(null);
+
+  /* ── Radar overlay state ── */
+  const [radarEnabled, setRadarEnabled] = useState(true);
+  const [radarFrame, setRadarFrame] = useState(null); // { tileUrl, time }
+  const [radarError, setRadarError] = useState(null);
+
+  /* ── Storm cells state ── */
+  const [stormCells, setStormCells] = useState([]);
+
+  /* ── Threat info panel ── */
+  const [selectedThreat, setSelectedThreat] = useState(null);
+
+  /* ── Drone route animation ── */
+  const [droneRoutes, setDroneRoutes]     = useState([]); // { id, from, to, waypoints, progress, lineCoords }
+  const [deployedCount, setDeployedCount] = useState(2);
+  const droneAnimRef = useRef(null);
 
   /* ── Agent chat state ── */
   const [chatMessages, setChatMessages]   = useState(INITIAL_CHAT);
   const [agentInput, setAgentInput]       = useState('');
   const [isProcessing, setIsProcessing]   = useState(false);
-  const feedRef      = useRef(null);
+  const feedRef       = useRef(null);
   const processingRef = useRef(false);
   const prevThreatCount = useRef(null);
   const mapMoveTimer = useRef(null);
   const initialLoadDone = useRef(false);
+
+  /* ── Replay triggers tracking ── */
+  const prevReplayMode = useRef(false);
+  const lastReplayTriggerIdx = useRef(-1);
 
   /* ── Auto-scroll chat feed ── */
   useEffect(() => {
@@ -372,7 +670,7 @@ export default function ZeroStrikeDashboard() {
   }, [chatMessages]);
 
   /* ── Helper: stream an agent response into the chat feed ── */
-  const streamAgent = async (endpoint, body) => {
+  const streamAgent = useCallback(async (endpoint, body) => {
     if (processingRef.current) return;
     processingRef.current = true;
     setIsProcessing(true);
@@ -383,23 +681,20 @@ export default function ZeroStrikeDashboard() {
       streamFromEngine(endpoint, body, {
         onText: (chunk) => {
           accText += chunk;
-          // Parse completed lines into system messages
           const lines = parseAgentLines(accText);
-          const msgs = lines.map((ln, i) => ({
+          const msgs = lines.map((ln) => ({
             id: nextId('s'),
             type: 'system',
             time: nowStr(),
             msg: ln.tag ? `[${ln.tag}] ${ln.text}` : ln.text,
             color: ln.color,
           }));
-          // Replace all pending agent lines with latest parse
           setChatMessages((prev) => {
             const base = prev.filter((m) => !m._agentBatch);
             return [...base, ...msgs.map((m) => ({ ...m, _agentBatch: true }))];
           });
         },
         onDone: () => {
-          // Finalize: remove batch marker
           setChatMessages((prev) => prev.map((m) => {
             if (m._agentBatch) {
               const { _agentBatch, ...rest } = m;
@@ -421,7 +716,7 @@ export default function ZeroStrikeDashboard() {
 
     processingRef.current = false;
     setIsProcessing(false);
-  };
+  }, []);
 
   /* ── Trigger: periodic scan on page load ── */
   useEffect(() => {
@@ -429,13 +724,13 @@ export default function ZeroStrikeDashboard() {
       streamAgent('/agent/trigger', { trigger: 'periodic_scan' }).then(() => {
         initialLoadDone.current = true;
       });
-    }, 1500); // slight delay for UX
+    }, 1500);
     return () => clearTimeout(timer);
-  }, []);
+  }, [streamAgent]);
 
   /* ── Trigger: zone focus on map movement (2s debounce) ── */
   useEffect(() => {
-    if (!initialLoadDone.current) return; // skip until initial scan completes
+    if (!initialLoadDone.current) return;
     if (mapMoveTimer.current) clearTimeout(mapMoveTimer.current);
     mapMoveTimer.current = setTimeout(() => {
       if (processingRef.current) return;
@@ -449,7 +744,7 @@ export default function ZeroStrikeDashboard() {
       });
     }, 2000);
     return () => { if (mapMoveTimer.current) clearTimeout(mapMoveTimer.current); };
-  }, [viewState.latitude, viewState.longitude]);
+  }, [viewState.latitude, viewState.longitude, streamAgent]);
 
   /* ── Trigger: threat count change ── */
   useEffect(() => {
@@ -461,52 +756,262 @@ export default function ZeroStrikeDashboard() {
       });
     }
     prevThreatCount.current = count;
-  }, [ctxThreats?.length]);
+  }, [ctxThreats?.length, streamAgent]);
+
+  /* ── Trigger: replay start ── */
+  useEffect(() => {
+    if (replayMode && !prevReplayMode.current) {
+      streamAgent('/agent/trigger', { trigger: 'replay_start' });
+      lastReplayTriggerIdx.current = 0;
+    }
+    prevReplayMode.current = replayMode;
+  }, [replayMode, streamAgent]);
+
+  /* ── Trigger: replay update (every ~5 steps) ── */
+  useEffect(() => {
+    if (!replayMode || !replayData) return;
+    if (replayIndex - lastReplayTriggerIdx.current >= 5 && !processingRef.current) {
+      lastReplayTriggerIdx.current = replayIndex;
+      const ts = replayData.timestamps[replayIndex] || '';
+      streamAgent('/agent/trigger', {
+        trigger: 'replay_update',
+        data: { timestamp: ts, threat_count: ctxThreats?.length ?? 0, index: replayIndex },
+      });
+    }
+  }, [replayIndex, replayMode, replayData, ctxThreats?.length, streamAgent]);
+
+  /* ── Fetch radar tileset (RainViewer) ── */
+  useEffect(() => {
+    let cancelled = false;
+    const fetchRadar = async () => {
+      try {
+        const res = await fetch(RADAR_API, { cache: 'no-store' });
+        if (!res.ok) throw new Error(`Radar HTTP ${res.status}`);
+        const data = await res.json();
+        const host = data?.host;
+        const past = data?.radar?.past;
+        const nowcast = data?.radar?.nowcast;
+        const frames = (Array.isArray(nowcast) && nowcast.length) ? nowcast : past;
+        const latest = Array.isArray(frames) ? frames[frames.length - 1] : null;
+        const path = typeof latest === 'string' ? latest : latest?.path;
+        const time = typeof latest === 'object' ? latest?.time : null;
+        if (!host || !path) throw new Error('Radar frame unavailable');
+        const base = `${host}${path}`.replace(/\/$/, '');
+        const tileUrl = `${base}/${RADAR_TILE_SIZE}/{z}/{x}/{y}/${RADAR_COLOR_SCHEME}/${RADAR_SMOOTHING}_${RADAR_SNOW}.png`;
+        if (!cancelled) {
+          setRadarFrame({ tileUrl, time });
+          setRadarError(null);
+        }
+      } catch (err) {
+        if (!cancelled) setRadarError(err.message || 'Radar unavailable');
+      }
+    };
+
+    fetchRadar();
+    const id = setInterval(fetchRadar, RADAR_REFRESH_MS);
+    return () => { cancelled = true; clearInterval(id); };
+  }, []);
+
+  /* ── Fetch storm cells ── */
+  useEffect(() => {
+    async function fetchStorms() {
+      try {
+        const res = await fetch('/api/storms');
+        if (res.ok) setStormCells(await res.json());
+      } catch {}
+    }
+    fetchStorms();
+    const id = setInterval(fetchStorms, 30000);
+    return () => clearInterval(id);
+  }, []);
 
   /* ── Send user message to agent ── */
   const sendMessage = async () => {
     const text = agentInput.trim();
     if (!text || processingRef.current) return;
-
     setAgentInput('');
-
-    // Add user bubble
     setChatMessages((prev) => [...prev, { id: nextId('u'), type: 'user', content: text, time: nowStr() }]);
-
-    // Stream agent response
     await streamAgent('/agent/chat', {
       message: text,
       map_focus: { lat: viewState.latitude, lon: viewState.longitude, zoom: viewState.zoom },
     });
   };
 
-  /* ── Map search ── */
-  const handleSearch = async (e) => {
-    e?.preventDefault();
-    const q = searchQuery.trim();
-    if (!q || !TOKEN) return;
-    setSearchStatus('loading');
-    try {
-      const res  = await fetch(`https://api.mapbox.com/geocoding/v5/mapbox.places/${encodeURIComponent(q)}.json?access_token=${TOKEN}&limit=1`);
-      const data = await res.json();
-      if (!res.ok) throw new Error(data.message || 'Search failed');
-      const feature = data.features?.[0];
-      if (!feature) { setSearchStatus('error'); return; }
-      const [lng, lat] = feature.center;
-      const bbox = feature.bbox;
-      const map  = mapInstanceRef.current;
-      const dur  = 2800;
-      const onEnd = () => {
-        const c = map?.getCenter();
-        if (c) setViewState((p) => ({ ...p, longitude: c.lng, latitude: c.lat, zoom: map.getZoom() }));
+  /* ── Search: filter demo locations ── */
+  const filteredLocations = searchQuery.trim()
+    ? DEMO_LOCATIONS.filter((loc) => loc.name.toLowerCase().includes(searchQuery.toLowerCase()))
+    : DEMO_LOCATIONS;
+
+  const handleLocationSelect = (loc) => {
+    setSearchQuery(loc.name);
+    setSearchFocused(false);
+    const map = mapInstanceRef.current;
+    setSearchTransitioning(true);
+    if (map) {
+      map.flyTo({ center: [loc.lon, loc.lat], zoom: loc.zoom, duration: 2500 });
+      map.once('moveend', () => {
+        const c = map.getCenter();
+        setViewState((p) => ({ ...p, longitude: c.lng, latitude: c.lat, zoom: map.getZoom() }));
         setTimeout(() => setSearchTransitioning(false), 400);
-      };
-      setSearchTransitioning(true);
-      if (map && bbox?.length === 4) { map.fitBounds([[bbox[0], bbox[1]], [bbox[2], bbox[3]]], { padding: 60, duration: dur }); map.once('moveend', onEnd); }
-      else if (map) { map.flyTo({ center: [lng, lat], zoom: 12, duration: dur }); map.once('moveend', onEnd); }
-      else { setViewState((p) => ({ ...p, longitude: lng, latitude: lat, zoom: 12 })); setTimeout(() => setSearchTransitioning(false), 400); }
-      setSearchStatus('');
-    } catch { setSearchStatus('error'); }
+        // Fire agent zone_focus trigger after flyTo
+        streamAgent('/agent/trigger', {
+          trigger: 'zone_focus',
+          data: { lat: loc.lat, lon: loc.lon, region_name: loc.name },
+        });
+      });
+    } else {
+      setViewState((p) => ({ ...p, longitude: loc.lon, latitude: loc.lat, zoom: loc.zoom }));
+      setTimeout(() => setSearchTransitioning(false), 400);
+    }
+  };
+
+  /* ── Map click: detect threat features ── */
+  const handleMapClick = useCallback((e) => {
+    const map = mapInstanceRef.current;
+    if (!map) return;
+    const features = map.queryRenderedFeatures(e.point, { layers: ['threat-fill'] });
+    if (features.length > 0) {
+      setSelectedThreat(features[0]);
+    } else {
+      setSelectedThreat(null);
+    }
+  }, []);
+
+  /* ── Request Analysis + Drone Animation ── */
+  const handleRequestAnalysis = useCallback(async (zoneData) => {
+    setSelectedThreat(null);
+    // Fire zone_analysis agent trigger
+    await streamAgent('/agent/trigger', {
+      trigger: 'zone_analysis',
+      data: {
+        cell_id: zoneData.cell_id,
+        severity: zoneData.severity_score ?? 0,
+        lat: zoneData.lat,
+        lon: zoneData.lon,
+      },
+    });
+
+    // Trigger drone animation from nearest depot
+    const depot = zoneData.depot || nearestDepot(zoneData.lat, zoneData.lon);
+    const routeId = `route-${Date.now()}`;
+    const from = [depot.lng, depot.lat];
+    const to = [zoneData.lon, zoneData.lat];
+
+    // Generate waypoints (20%, 40%, 60%, 80%)
+    const waypoints = [0.2, 0.4, 0.6, 0.8].map((t) => [
+      from[0] + (to[0] - from[0]) * t,
+      from[1] + (to[1] - from[1]) * t,
+    ]);
+
+    const newRoute = {
+      id: routeId, from, to, waypoints,
+      progress: 0, // 0 to 1
+      dronePos: [...from],
+      lineCoords: [from],
+      arrived: false,
+    };
+    setDroneRoutes((prev) => [...prev, newRoute]);
+    setDeployedCount((c) => c + 1);
+
+    // Animate over ~4 seconds
+    const startTime = performance.now();
+    const duration = 4000;
+    const fullLine = [from, ...waypoints, to];
+
+    function animate(now) {
+      const elapsed = now - startTime;
+      const t = Math.min(1, elapsed / duration);
+
+      // Interpolate position along the line segments
+      const totalDist = fullLine.length - 1;
+      const segIdx = Math.min(Math.floor(t * totalDist), totalDist - 1);
+      const segT = (t * totalDist) - segIdx;
+      const p1 = fullLine[segIdx];
+      const p2 = fullLine[segIdx + 1];
+      const curPos = [
+        p1[0] + (p2[0] - p1[0]) * segT,
+        p1[1] + (p2[1] - p1[1]) * segT,
+      ];
+
+      // Build drawn line up to current position
+      const drawnLine = [];
+      for (let i = 0; i <= segIdx; i++) drawnLine.push(fullLine[i]);
+      drawnLine.push(curPos);
+
+      setDroneRoutes((prev) => prev.map((r) =>
+        r.id === routeId ? { ...r, progress: t, dronePos: curPos, lineCoords: drawnLine, arrived: t >= 1 } : r
+      ));
+
+      if (t < 1) {
+        droneAnimRef.current = requestAnimationFrame(animate);
+      }
+    }
+    droneAnimRef.current = requestAnimationFrame(animate);
+  }, [streamAgent]);
+
+  // Cleanup animation frame
+  useEffect(() => () => { if (droneAnimRef.current) cancelAnimationFrame(droneAnimRef.current); }, []);
+
+  /* ── Build GeoJSON from context data for map layers ── */
+  const threatGeoJSON = ctxLandRisk; // land risk is the GeoJSON FeatureCollection already
+  // Get raw threats GeoJSON from context (threats are flat array, we need GeoJSON from /api/threats)
+  // We'll build threat polygons from the flat threats array using circleRing
+  const threatPolygonsGeoJSON = {
+    type: 'FeatureCollection',
+    features: (ctxThreats || []).map((t) => ({
+      type: 'Feature',
+      properties: {
+        cell_id: t.id,
+        severity_score: (t.probability ?? 0) / 100,
+        response_priority: t.level,
+        time_to_collision_hours: (t.etaMin ?? 0) / 60,
+        level: t.level,
+      },
+      geometry: {
+        type: 'Polygon',
+        coordinates: [circleRing([t.lng, t.lat], t.radiusKm || 5)],
+      },
+    })),
+  };
+
+  const landRiskHeatGeoJSON = useMemo(() => buildLandRiskHeatGeoJSON(ctxLandRisk), [ctxLandRisk]);
+  const stormGeoJSON = buildStormGeoJSON(stormCells);
+  const stormArrowsGeoJSON = buildStormArrowsGeoJSON(stormCells);
+  const stormCollisionGeoJSON = useMemo(
+    () => buildStormCollisionGeoJSON(stormCells, ctxLandRisk),
+    [stormCells, ctxLandRisk],
+  );
+  const depotGeoJSON = buildDepotGeoJSON();
+
+  const radarTileUrl = radarFrame?.tileUrl || null;
+  const radarTimestamp = radarFrame?.time ? new Date(radarFrame.time * 1000) : null;
+  const radarTimestampLabel = radarTimestamp
+    ? `${radarTimestamp.toISOString().replace('T', ' ').slice(0, 16)}Z`
+    : '—';
+  const stormFillOpacity = (radarEnabled && radarTileUrl) ? 0.08 : 0.2;
+  const stormLineOpacity = (radarEnabled && radarTileUrl) ? 0.45 : 0.7;
+  const stormArrowOpacity = (radarEnabled && radarTileUrl) ? 0.4 : 0.6;
+
+  // Drone route lines GeoJSON (animated)
+  const droneRouteLinesGeoJSON = {
+    type: 'FeatureCollection',
+    features: droneRoutes.map((r) => ({
+      type: 'Feature',
+      properties: { id: r.id, arrived: r.arrived },
+      geometry: { type: 'LineString', coordinates: r.lineCoords },
+    })),
+  };
+
+  // Drone route waypoints GeoJSON
+  const droneWaypointsGeoJSON = {
+    type: 'FeatureCollection',
+    features: droneRoutes.flatMap((r) =>
+      r.waypoints.map((wp, i) => ({
+        type: 'Feature',
+        properties: { label: `W${i + 1}` },
+        geometry: { type: 'Point', coordinates: wp },
+      }))
+    ),
   };
 
   /* ══════════════════════════════════════════════════════════════════ */
@@ -516,17 +1021,278 @@ export default function ZeroStrikeDashboard() {
     <div className="zs-shell">
       <SquareCursor />
 
-      {/* ── Full-screen Mapbox ── */}
+      {/* ── Full-screen Mapbox with data layers ── */}
       <div style={{ position: 'fixed', inset: 0, zIndex: 0 }}>
         <Map
           {...viewState}
           onMove={(e) => setViewState(e.viewState)}
-          onLoad={(evt) => { mapInstanceRef.current = evt.target; }}
+          onLoad={(evt) => { mapInstanceRef.current = evt.target; setMapLoaded(true); }}
+          onClick={handleMapClick}
           mapboxAccessToken={TOKEN}
           mapStyle="mapbox://styles/mapbox/satellite-streets-v12"
+          terrain={{ source: TERRAIN_DEM_SOURCE, exaggeration: TERRAIN_EXAGGERATION }}
           style={{ width: '100%', height: '100%' }}
           attributionControl={false}
-        />
+          interactiveLayerIds={['threat-fill']}
+        >
+          {mapLoaded && (
+            <>
+              {/* ── Terrain Hillshade + Contours ── */}
+              <Source
+                id={TERRAIN_DEM_SOURCE}
+                type="raster-dem"
+                url="mapbox://mapbox.terrain-rgb"
+                tileSize={512}
+                maxzoom={14}
+              />
+              <Layer id="terrain-hillshade" type="hillshade" source={TERRAIN_DEM_SOURCE} paint={{
+                'hillshade-exaggeration': 0.5,
+                'hillshade-highlight-color': 'rgba(255,255,255,0.35)',
+                'hillshade-shadow-color': 'rgba(5,10,20,0.6)',
+              }} />
+              <Source id="terrain-contours" type="vector" url="mapbox://mapbox.mapbox-terrain-v2" />
+              <Layer
+                id="terrain-contour-lines"
+                type="line"
+                source="terrain-contours"
+                source-layer="contour"
+                paint={{
+                  'line-color': 'rgba(148,163,184,0.4)',
+                  'line-width': ['interpolate', ['linear'], ['zoom'], 6, 0.25, 10, 0.6, 13, 1.0],
+                  'line-opacity': 0.35,
+                }}
+              />
+
+              {/* ── Radar Overlay (Realistic weather station look) ── */}
+              {radarEnabled && radarTileUrl && (
+                <Source
+                  id="radar"
+                  type="raster"
+                  tiles={[radarTileUrl]}
+                  tileSize={RADAR_TILE_SIZE}
+                  maxzoom={RADAR_MAX_ZOOM}
+                >
+                  <Layer id="radar-layer" type="raster" paint={{
+                    'raster-opacity': 0.55,
+                    'raster-resampling': 'linear',
+                    'raster-fade-duration': 200,
+                  }} />
+                </Source>
+              )}
+
+              {/* ── Land Risk Heatmap (terrain-based overlay) ── */}
+              {landRiskHeatGeoJSON.features.length > 0 && (
+                <Source id="land-risk-heat" type="geojson" data={landRiskHeatGeoJSON}>
+                  <Layer id="land-risk-heatmap" type="heatmap" paint={{
+                    'heatmap-weight': ['coalesce', ['get', 'weight'], 0.4],
+                    'heatmap-intensity': ['interpolate', ['linear'], ['zoom'], 5, 0.6, 9, 1.2, 12, 1.6],
+                    'heatmap-radius': ['interpolate', ['linear'], ['zoom'], 5, 20, 9, 40, 12, 60],
+                    'heatmap-opacity': 0.45,
+                    'heatmap-color': [
+                      'interpolate',
+                      ['linear'],
+                      ['heatmap-density'],
+                      0, 'rgba(0,0,0,0)',
+                      0.2, 'rgba(254,240,138,0.35)',
+                      0.45, 'rgba(253,186,116,0.5)',
+                      0.7, 'rgba(248,113,113,0.65)',
+                      0.95, 'rgba(220,38,38,0.85)',
+                    ],
+                  }} />
+                </Source>
+              )}
+
+              {/* ── Land Risk Layer ── */}
+              {ctxLandRisk?.features?.length > 0 && (
+                <Source id="land-risk" type="geojson" data={ctxLandRisk}>
+                  <Layer id="land-risk-fill" type="fill" paint={{
+                    'fill-color': ['match', ['get', 'level'],
+                      'critical', 'rgba(239, 68, 68, 0.25)',
+                      'moderate', 'rgba(249, 115, 22, 0.18)',
+                      'rgba(250, 204, 21, 0.1)',
+                    ],
+                    'fill-opacity': 0.35,
+                  }} />
+                  <Layer id="land-risk-line" type="line" paint={{
+                    'line-color': ['match', ['get', 'level'],
+                      'critical', 'rgba(239, 68, 68, 0.5)',
+                      'moderate', 'rgba(249, 115, 22, 0.35)',
+                      'rgba(250, 204, 21, 0.2)',
+                    ],
+                    'line-width': 0.6,
+                  }} />
+                </Source>
+              )}
+
+              {/* ── Storm Cells Layer ── */}
+              {stormGeoJSON.features.length > 0 && (
+                <>
+                  <Source id="storm-cells" type="geojson" data={stormGeoJSON}>
+                    <Layer id="storm-fill" type="fill" paint={{
+                      'fill-color': ['interpolate', ['linear'], ['get', 'dry_lightning_probability'],
+                        0, '#64748b',
+                        0.4, '#7c3aed',
+                        0.8, '#dc2626',
+                      ],
+                      'fill-opacity': stormFillOpacity,
+                    }} />
+                    <Layer id="storm-line" type="line" paint={{
+                      'line-color': ['interpolate', ['linear'], ['get', 'dry_lightning_probability'],
+                        0, '#64748b',
+                        0.4, '#7c3aed',
+                        0.8, '#dc2626',
+                      ],
+                      'line-width': 1.5,
+                      'line-opacity': stormLineOpacity,
+                      'line-dasharray': [2, 2],
+                    }} />
+                  </Source>
+                  <Source id="storm-arrows" type="geojson" data={stormArrowsGeoJSON}>
+                    <Layer id="storm-arrow-line" type="line" paint={{
+                      'line-color': '#a78bfa',
+                      'line-width': 1.5,
+                      'line-opacity': stormArrowOpacity,
+                    }} />
+                  </Source>
+                </>
+              )}
+
+              {/* ── Storm × Terrain Collision Highlight ── */}
+              {stormCollisionGeoJSON.features.length > 0 && (
+                <Source id="storm-collisions" type="geojson" data={stormCollisionGeoJSON}>
+                  <Layer id="storm-collision-fill" type="fill" paint={{
+                    'fill-color': 'rgba(239, 68, 68, 0.18)',
+                    'fill-opacity': 0.35,
+                  }} />
+                  <Layer id="storm-collision-glow" type="line" paint={{
+                    'line-color': '#ff3b30',
+                    'line-width': 6,
+                    'line-opacity': 0.4,
+                    'line-blur': 2,
+                  }} />
+                  <Layer id="storm-collision-line" type="line" paint={{
+                    'line-color': '#ff3b30',
+                    'line-width': 2,
+                    'line-opacity': 0.9,
+                  }} />
+                </Source>
+              )}
+
+              {/* ── Threat Polygons Layer ── */}
+              {threatPolygonsGeoJSON.features.length > 0 && (
+                <Source id="threats" type="geojson" data={threatPolygonsGeoJSON}>
+                  <Layer id="threat-fill" type="fill" paint={{
+                    'fill-color': ['match', ['get', 'level'],
+                      'critical', 'rgba(239, 68, 68, 0.35)',
+                      'warning', 'rgba(249, 115, 22, 0.3)',
+                      'rgba(250, 204, 21, 0.2)',
+                    ],
+                    'fill-opacity': 0.7,
+                  }} />
+                  <Layer id="threat-line" type="line" paint={{
+                    'line-color': ['match', ['get', 'level'],
+                      'critical', '#ef4444',
+                      'warning', '#f97316',
+                      '#facc15',
+                    ],
+                    'line-width': 2,
+                    'line-opacity': 0.9,
+                  }} />
+                </Source>
+              )}
+
+              {/* ── Routes Layer ── */}
+              {ctxRoutes?.features?.length > 0 && (
+                <Source id="routes" type="geojson" data={ctxRoutes}>
+                  <Layer id="route-line" type="line" paint={{
+                    'line-color': '#facc15',
+                    'line-width': 1.5,
+                    'line-dasharray': [4, 3],
+                    'line-opacity': 0.7,
+                  }} />
+                </Source>
+              )}
+
+              {/* ── Collision Zones Layer ── */}
+              {ctxCollisions?.features?.length > 0 && (
+                <Source id="collisions" type="geojson" data={ctxCollisions}>
+                  <Layer id="collision-fill" type="fill" paint={{
+                    'fill-color': 'rgba(239, 68, 68, 0.2)',
+                    'fill-opacity': 0.35,
+                  }} />
+                  <Layer id="collision-glow" type="line" paint={{
+                    'line-color': '#ff3b30',
+                    'line-width': 6,
+                    'line-opacity': 0.35,
+                    'line-blur': 2,
+                  }} />
+                  <Layer id="collision-line" type="line" paint={{
+                    'line-color': '#ff3b30',
+                    'line-width': 2,
+                    'line-opacity': 0.9,
+                  }} />
+                </Source>
+              )}
+
+              {/* ── Depot Points Layer ── */}
+              <Source id="depots" type="geojson" data={depotGeoJSON}>
+                <Layer id="depot-circle" type="circle" paint={{
+                  'circle-radius': 5,
+                  'circle-color': '#facc15',
+                  'circle-stroke-width': 1.5,
+                  'circle-stroke-color': 'rgba(0,0,0,0.6)',
+                }} />
+                <Layer id="depot-label" type="symbol" layout={{
+                  'text-field': ['get', 'name'],
+                  'text-size': 9,
+                  'text-offset': [0, 1.5],
+                  'text-anchor': 'top',
+                  'text-font': ['DIN Pro Medium', 'Arial Unicode MS Regular'],
+                }} paint={{
+                  'text-color': '#facc15',
+                  'text-halo-color': 'rgba(0,0,0,0.8)',
+                  'text-halo-width': 1,
+                }} />
+              </Source>
+
+              {/* ── Drone Route Animation Layers ── */}
+              {droneRoutes.length > 0 && (
+                <>
+                  <Source id="drone-routes" type="geojson" data={droneRouteLinesGeoJSON}>
+                    <Layer id="drone-route-line" type="line" paint={{
+                      'line-color': '#22c55e',
+                      'line-width': 2,
+                      'line-opacity': 0.85,
+                      'line-dasharray': [3, 2],
+                    }} />
+                  </Source>
+                  <Source id="drone-waypoints" type="geojson" data={droneWaypointsGeoJSON}>
+                    <Layer id="drone-wp-circle" type="circle" paint={{
+                      'circle-radius': 4,
+                      'circle-color': 'rgba(34,197,94,0.3)',
+                      'circle-stroke-width': 1.5,
+                      'circle-stroke-color': '#22c55e',
+                    }} />
+                  </Source>
+                </>
+              )}
+            </>
+          )}
+
+          {/* ── Drone position markers (animated) ── */}
+          {droneRoutes.map((r) => (
+            <Marker key={r.id} longitude={r.dronePos[0]} latitude={r.dronePos[1]} anchor="center">
+              <div style={{
+                width: 16, height: 16, display: 'flex', alignItems: 'center', justifyContent: 'center',
+                background: r.arrived ? 'rgba(34,197,94,0.9)' : 'rgba(34,197,94,0.7)',
+                border: '1.5px solid #fff', borderRadius: '50%',
+                animation: r.arrived ? 'zs-arrival-flash 0.5s ease-in-out 3' : undefined,
+              }}>
+                <span className="material-icons-outlined" style={{ fontSize: 10, color: '#fff' }}>flight</span>
+              </div>
+            </Marker>
+          ))}
+        </Map>
       </div>
 
       {/* ── Search transition squares ── */}
@@ -551,19 +1317,45 @@ export default function ZeroStrikeDashboard() {
                 MISSION CONTROL
               </span>
             </div>
-            <form style={{ position: 'relative' }} onSubmit={handleSearch}>
-              <span className="material-icons-outlined" style={{ position: 'absolute', left: 8, top: '50%', transform: 'translateY(-50%)', fontSize: 14, color: 'rgba(249,115,22,0.5)' }}>search</span>
+            {/* ── Search with dropdown ── */}
+            <div style={{ position: 'relative' }}>
+              <span className="material-icons-outlined" style={{ position: 'absolute', left: 8, top: '50%', transform: 'translateY(-50%)', fontSize: 14, color: 'rgba(249,115,22,0.5)', zIndex: 2 }}>search</span>
               <input
                 className="zs-search"
-                placeholder="Search place or address…"
+                placeholder="Search California zone…"
                 type="text"
                 value={searchQuery}
-                onChange={(e) => { setSearchQuery(e.target.value); setSearchStatus(''); }}
-                onKeyDown={(e) => e.key === 'Escape' && (setSearchQuery(''), setSearchStatus(''))}
+                onChange={(e) => setSearchQuery(e.target.value)}
+                onFocus={() => setSearchFocused(true)}
+                onBlur={() => setTimeout(() => setSearchFocused(false), 200)}
+                onKeyDown={(e) => {
+                  if (e.key === 'Escape') { setSearchQuery(''); setSearchFocused(false); }
+                  if (e.key === 'Enter' && filteredLocations.length > 0) {
+                    e.preventDefault();
+                    handleLocationSelect(filteredLocations[0]);
+                  }
+                }}
               />
-              {searchStatus === 'loading' && <span style={{ position: 'absolute', right: 32, top: '50%', transform: 'translateY(-50%)', fontSize: 10, color: 'rgba(249,115,22,0.7)' }}>Searching…</span>}
-              {searchStatus === 'error'   && <span style={{ position: 'absolute', right: 32, top: '50%', transform: 'translateY(-50%)', fontSize: 9,  color: 'rgba(239,68,68,0.9)'   }}>Not found</span>}
-            </form>
+              {searchFocused && filteredLocations.length > 0 && (
+                <div className="zs-search-dropdown">
+                  {filteredLocations.map((loc) => (
+                    <div
+                      key={loc.name}
+                      className="zs-search-dropdown-item"
+                      onMouseDown={() => handleLocationSelect(loc)}
+                    >
+                      <span className="material-icons-outlined" style={{ fontSize: 12, color: '#f97316' }}>location_on</span>
+                      <div>
+                        <div>{loc.name}</div>
+                        <div style={{ fontSize: 8, color: 'rgba(200,205,214,0.3)', marginTop: 1 }}>
+                          {loc.lat.toFixed(2)}°N {Math.abs(loc.lon).toFixed(2)}°W
+                        </div>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
           </div>
           <div style={{ display: 'flex', alignItems: 'center', gap: 20, fontSize: 10, letterSpacing: '0.08em' }}>
             {[['air', '7 M/S NW'], ['layers', '243.4 HA'], ['wb_sunny', '36°C']].map(([icon, label]) => (
@@ -576,7 +1368,6 @@ export default function ZeroStrikeDashboard() {
               <span className="material-icons-outlined" style={{ fontSize: 14 }}>schedule</span>
               <LiveClock />
             </div>
-            {/* LIVE / REPLAY toggle */}
             {toggleReplay && (
               <div style={{ display: 'flex', gap: 2, marginRight: 4 }}>
                 <button
@@ -659,7 +1450,7 @@ export default function ZeroStrikeDashboard() {
                 <span className="zs-section-label" style={{ color: '#e2e8f0' }}>Key Metrics</span>
                 <span style={{ marginLeft: 'auto', fontSize: 8, color: 'rgba(249,115,22,0.9)', letterSpacing: '0.1em' }}>REAL-TIME</span>
               </div>
-              <KeyMetricsLive />
+              <KeyMetricsLive deployedOverride={deployedCount} />
             </div>
 
             <div className="zs-col-sep" />
@@ -768,6 +1559,15 @@ export default function ZeroStrikeDashboard() {
               ))}
             </div>
 
+            {/* Threat info panel */}
+            {selectedThreat && (
+              <ThreatInfoPanel
+                feature={selectedThreat}
+                onClose={() => setSelectedThreat(null)}
+                onAnalyze={handleRequestAnalysis}
+              />
+            )}
+
             {/* Replay: Split Counter */}
             {replayMode && replayData && (
               <SplitCounter
@@ -789,6 +1589,18 @@ export default function ZeroStrikeDashboard() {
               />
             )}
 
+            {radarEnabled && (
+              <div className="zs-radar-attrib">
+                <span className="material-icons-outlined" style={{ fontSize: 12 }}>radar</span>
+                <span>
+                  {radarTileUrl ? 'RADAR LIVE' : (radarError ? 'RADAR OFFLINE' : 'RADAR LOADING')}
+                </span>
+                {radarTileUrl && <span>{radarTimestampLabel}</span>}
+                <span style={{ opacity: 0.5 }}>|</span>
+                <a href="https://www.rainviewer.com/" target="_blank" rel="noreferrer">RainViewer</a>
+              </div>
+            )}
+
             <div className="zs-map-label zs-map-label-bottom" style={{ pointerEvents: 'auto' }}>
               <button className="zs-label-btn" style={{ display: 'flex', alignItems: 'center', gap: 4 }}>
                 <span className="material-icons-outlined" style={{ fontSize: 12 }}>open_with</span>PAN
@@ -798,6 +1610,15 @@ export default function ZeroStrikeDashboard() {
               </button>
               <button className="zs-label-btn" style={{ display: 'flex', alignItems: 'center', gap: 4 }}>
                 <span className="material-icons-outlined" style={{ fontSize: 12 }}>lock</span>LOCK
+              </button>
+              <button
+                className={`zs-label-btn${radarEnabled ? ' zs-active' : ''}`}
+                style={{ display: 'flex', alignItems: 'center', gap: 4 }}
+                onClick={() => setRadarEnabled((v) => !v)}
+                title={radarEnabled ? 'Disable radar overlay' : 'Enable radar overlay'}
+              >
+                <span className="material-icons-outlined" style={{ fontSize: 12 }}>radar</span>
+                {radarEnabled ? 'RADAR' : 'RADAR OFF'}
               </button>
             </div>
           </div>

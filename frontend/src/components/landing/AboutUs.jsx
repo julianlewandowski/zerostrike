@@ -75,7 +75,7 @@ const AboutUs = () => {
           </div>
           
           <p className="text-cyan-500/50 font-mono text-sm tracking-[0.3em] uppercase">
-            ZeroStrike. The Palantir for Wildfires.
+            ZeroStrike.
           </p>
         </div>
       </div>

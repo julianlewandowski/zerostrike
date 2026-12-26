@@ -57,6 +57,7 @@ Format your response as a series of short operational statements, each prefixed 
 [SCAN] — when observing the current state
 [ANALYSIS] — when reasoning about a threat
 [DECISION] — when recommending or taking an action
+[ACTION] — when executing a dispatch or operational command
 [ALERT] — when flagging something urgent
 [STATUS] — when reporting system health
 
@@ -196,7 +197,33 @@ def trigger_to_message(trigger: str, data: dict) -> str:
     elif trigger == "zone_focus":
         lat = data.get("lat", 37.8)
         lon = data.get("lon", -121.5)
-        return f"Operator is now focused on coordinates {lat}, {lon}. Brief me on this area."
+        region = data.get("region_name", _nearest_zone(lat, lon))
+        return f"Operator is now focused on {region} at coordinates {lat}, {lon}. Brief me on this area."
+    elif trigger == "zone_analysis":
+        cell_id = data.get("cell_id", "unknown")
+        severity = data.get("severity", 0)
+        lat = data.get("lat", 37.8)
+        lon = data.get("lon", -121.5)
+        region = _nearest_zone(lat, lon)
+        return (
+            f"Operator requests full analysis of threat zone {cell_id} in {region}. "
+            f"Severity: {severity}. Coordinates: {lat}, {lon}. "
+            "Provide scan, analysis, decision, and action recommendation."
+        )
+    elif trigger == "replay_start":
+        return (
+            "Historical replay mode activated. We are reviewing the August 2020 "
+            "Northern California Lightning Siege — one of the most destructive dry "
+            "lightning events in California history. Provide initial briefing."
+        )
+    elif trigger == "replay_update":
+        ts = data.get("timestamp", "")
+        threat_count = data.get("threat_count", 0)
+        index = data.get("index", 0)
+        return (
+            f"Replay update at timestamp {ts}. {threat_count} active threat zones detected. "
+            f"Timeline position: step {index}. Provide situational commentary."
+        )
     return "Provide a status update."
 
 
@@ -261,11 +288,50 @@ FALLBACK_RESPONSES = {
         "[ALERT] Fleet endurance window: approximately 4 hours at current deployment rate before payload resupply required.",
         "[STATUS] Escalation level: HIGH. All operators advised to maintain continuous monitoring.",
     ],
+    "zone_analysis": [
+        "[SCAN] Initiating full-spectrum analysis of target threat zone. Pulling telemetry, atmospheric, and fuel data.",
+        "[ANALYSIS] Zone shows elevated severity with convergent risk factors — low fuel moisture, high CAPE values, and terrain channeling winds into the ignition corridor.",
+        "[ANALYSIS] Dry lightning probability at 67% within the next 6-hour window. If ignition occurs, projected spread rate: 2.1 km/h under current wind profile.",
+        "[DECISION] Threat level warrants immediate pre-positioning. Nearest drone asset identified and route computed.",
+        "[ACTION] Dispatching drone with full Silver Iodide cloud-seeding payload. Intercept course plotted — ETA 11 minutes. Waypoints locked.",
+        "[STATUS] Monitoring adjacent cells for cascade potential. Secondary asset on standby.",
+    ],
+    "replay_start": [
+        "[ALERT] Entering historical replay — August 15-19, 2020. The Northern California Lightning Siege.",
+        "[SCAN] Loading 4-day atmospheric simulation. Over 12,000 lightning strikes recorded across the observation window.",
+        "[ANALYSIS] This event produced the SCU, LNU, and CZU Lightning Complex fires — burning over 1.2 million acres combined.",
+        "[STATUS] Timeline active. Advancing through the siege period. Watch for escalation patterns in the Mendocino and Diablo Range corridors.",
+    ],
+    "replay_update_early": [
+        "[SCAN] Early-stage atmospheric destabilization detected. CAPE values climbing across Northern California.",
+        "[ANALYSIS] Monsoonal moisture surge from the south is colliding with a dry offshore flow. Conditions priming for dry lightning outbreak.",
+        "[STATUS] Threat density low but rising. Pre-positioning assets recommended.",
+    ],
+    "replay_update_peak": [
+        "[ALERT] Peak siege conditions. Multiple simultaneous ignition events across all monitored sectors.",
+        "[ANALYSIS] Threat density has exceeded single-fleet response capacity. Triage protocol required.",
+        "[DECISION] Prioritizing highest-consequence zones — Mendocino NF and SCU Complex corridors. Diablo Range secondary.",
+        "[STATUS] All 5 drones at maximum deployment. Payload reserves depleting.",
+    ],
+    "replay_update_late": [
+        "[SCAN] Siege period waning. Atmospheric instability decreasing as monsoonal moisture retreats southward.",
+        "[ANALYSIS] Residual threat cells persisting in the Mendocino and Sierra Foothills sectors. Severity trending downward.",
+        "[DECISION] Transitioning from active intercept to monitoring posture. Recalling DRONE-3 and DRONE-4 for resupply.",
+        "[STATUS] Post-siege assessment initiated. Cataloguing intercept outcomes and response metrics.",
+    ],
 }
 
 
-def _match_fallback(message: str, trigger: str | None = None) -> list[str]:
+def _match_fallback(message: str, trigger: str | None = None, data: dict | None = None) -> list[str]:
     """Pick the best fallback response based on trigger or message content."""
+    if trigger == "replay_update":
+        index = (data or {}).get("index", 0)
+        if index < 20:
+            return FALLBACK_RESPONSES["replay_update_early"]
+        elif index < 60:
+            return FALLBACK_RESPONSES["replay_update_peak"]
+        else:
+            return FALLBACK_RESPONSES["replay_update_late"]
     if trigger and trigger in FALLBACK_RESPONSES:
         return FALLBACK_RESPONSES[trigger]
 
@@ -292,6 +358,7 @@ async def run_agent(
     message: str,
     context: str,
     trigger: str | None = None,
+    data: dict | None = None,
 ) -> AsyncGenerator[dict, None]:
     """
     Stream agent response as dicts: {"type": "thinking", "content": "..."}
@@ -309,7 +376,7 @@ async def run_agent(
             pass  # Fall through to fallback
 
     # Fallback: stream pre-seeded lines with simulated delay
-    lines = _match_fallback(message, trigger)
+    lines = _match_fallback(message, trigger, data)
     for line in lines:
         await asyncio.sleep(random.uniform(0.3, 0.8))
         yield {"type": "thinking", "content": line}
