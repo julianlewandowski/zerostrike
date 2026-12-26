@@ -1,5 +1,5 @@
 import { initializeApp } from "firebase/app";
-import { getAnalytics } from "firebase/analytics";
+import { getAnalytics, isSupported } from "firebase/analytics";
 
 const firebaseConfig = {
   apiKey: import.meta.env.VITE_FIREBASE_API_KEY,
@@ -11,5 +11,11 @@ const firebaseConfig = {
   measurementId: import.meta.env.VITE_FIREBASE_MEASUREMENT_ID,
 };
 
-export const app = initializeApp(firebaseConfig);
-export const analytics = typeof window !== "undefined" ? getAnalytics(app) : null;
+// Firebase is only used for analytics, so the app must also run without it.
+if (firebaseConfig.projectId && firebaseConfig.measurementId) {
+  isSupported()
+    .then((supported) => {
+      if (supported) getAnalytics(initializeApp(firebaseConfig));
+    })
+    .catch((err) => console.warn("Analytics disabled:", err));
+}
