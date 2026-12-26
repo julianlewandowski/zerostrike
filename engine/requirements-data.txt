@@ -1,0 +1,7 @@
+# Only needed to re-download or re-process the source data (data/*/).
+-r requirements.txt
+requests>=2.31.0
+xarray>=2024.1.0
+cfgrib>=0.9.10
+eccodes>=1.6.0
+cdsapi>=0.7.0
